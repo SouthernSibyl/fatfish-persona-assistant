@@ -1,6 +1,6 @@
 {
   "name": "dsh-workspace-assistant",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "private": true,
   "type": "module",
   "description": "每个工作区一个「助理」：侧边栏工作区标题行入口，点开用宿主原生对话界面打开一个带 workspace-assistant preset 的会话（人格与工作区快照由 context 包注入）。",
