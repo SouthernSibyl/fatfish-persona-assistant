@@ -1,0 +1,13 @@
+# dsh-workspace-assistant 的 Cordis 补丁：把插件插进 profile 的插件树。
+#
+# 想让面板默认收起、或调整缓存时间，在这里加 config 块，例如：
+#   - insert:
+#       - id: workspace-assistant
+#         name: dsh-workspace-assistant
+#         config:
+#           cacheTtlMs: 15000
+#           perWorkspace: 20
+#           includeSubagents: false
+- insert:
+    - id: workspace-assistant
+      name: dsh-workspace-assistant

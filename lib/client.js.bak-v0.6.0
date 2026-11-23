@@ -1,0 +1,1627 @@
+/**
+ * dsh-workspace-assistant — 浏览器半
+ *
+ * 形态：一个真正的对话流面板（main 槽），记忆 = 整个工作区的会话摘要。
+ * 入口：侧边栏每个工作区标题行里、⋯ 与 ⊕ 之间加一个「✦ 助理」。
+ *
+ * 两条硬约束（都是踩过坑之后定下的）：
+ *   1) 所有样式一律写成 inline style 对象。宿主会把槽内容渲染进 Shadow DOM，
+ *      注入 document.head 的 <style> 跨不过 shadow 边界 —— 上一版面板/按钮完全没样式就是这个原因。
+ *   2) 取数一律用 location.origin 拼绝对地址，并把失败的真实 URL + HTTP 状态显示出来，
+ *      不再用「猜相对路径」的兜底链把真实原因吞掉。
+ */
+window.__ModuleLoader__.load({
+  id: 'dsh-workspace-assistant',
+  factory: (require) => {
+    var module = { exports: {} }
+
+    /* 最先执行的一行：证明这份 bundle 到底有没有在浏览器里跑起来。失败也要留下证据。 */
+    function beacon(stage, detail) {
+      try {
+        fetch(location.origin + '/api/workspace-assistant/report', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          credentials: 'same-origin',
+          keepalive: true,
+          body: JSON.stringify({ probe: stage, detail: detail === undefined ? null : String(detail).slice(0, 400), href: location.href, at: Date.now() }),
+        }).catch(function () {})
+      } catch (ignored) { void ignored }
+    }
+    beacon('load')
+    try {
+      window.addEventListener('error', function (event) { beacon('window-error', event && event.message) })
+      window.addEventListener('unhandledrejection', function (event) { beacon('unhandled-rejection', event && event.reason && event.reason.message ? event.reason.message : event && event.reason) })
+    } catch (ignored) { void ignored }
+
+    const reactModule = require('react')
+    const React = reactModule !== null && reactModule !== undefined && typeof reactModule.useState === 'function'
+      ? reactModule
+      : (reactModule !== null && reactModule !== undefined && reactModule.default !== undefined ? reactModule.default : reactModule)
+    const h = React.createElement
+    const NL = String.fromCharCode(10)
+
+    const inject = ['slots', 'layout', 'sessions']
+    const NAME = 'dsh-workspace-assistant'
+    const PANEL_ID = 'workspace-assistant'
+    const BTN_ATTR = 'data-dswa-btn'
+    const ROW_ATTR = 'data-dswa-row'
+
+    /* ---------------------------------------------------------------- 颜色 */
+
+    const C = {
+      layer1: 'var(--dsw-alias-bg-layer-1, rgba(127,127,127,.07))',
+      layer2: 'var(--dsw-alias-bg-layer-2, rgba(127,127,127,.14))',
+      border1: 'var(--dsw-alias-border-l1, rgba(127,127,127,.24))',
+      border2: 'var(--dsw-alias-border-l2, rgba(127,127,127,.4))',
+      brand: 'var(--dsw-alias-brand-primary, #4c8dff)',
+      text: 'var(--dsw-alias-label-primary, inherit)',
+      dim: 'var(--dsw-alias-label-secondary, rgba(127,127,127,.95))',
+      err: 'var(--dsw-alias-state-error-primary, #e5484d)',
+      warn: 'var(--dsw-alias-state-warn-primary, #e0a020)',
+      ok: 'var(--dsw-alias-state-success-primary, #30a46c)',
+    }
+
+    const STATUS_COLOR = {
+      running: C.brand,
+      waiting: C.warn,
+      error: C.err,
+      idle: C.dim,
+      blank: C.border2,
+    }
+
+    /* ------------------------------------------------------- 跨组件共享范围 */
+
+    const scope = { workspaceId: 'all', sessionId: '', digest: null, build: '' }
+    const scopeListeners = new Set()
+    function setScope(patch) {
+      Object.assign(scope, patch)
+      scopeListeners.forEach((listener) => {
+        try {
+          listener()
+        } catch (error) {
+          void error
+        }
+      })
+    }
+    function useScope() {
+      const pair = React.useState(0)
+      const bump = pair[1]
+      React.useEffect(() => {
+        const listener = () => bump((value) => value + 1)
+        scopeListeners.add(listener)
+        return () => scopeListeners.delete(listener)
+      }, [])
+      return scope
+    }
+
+    let ctxRef = null
+    let modelDirectoryService = null
+
+    /* ------------------------------------------------------------ 网络请求 */
+
+    function apiUrl(path) {
+      const origin = typeof location !== 'undefined' && location.origin ? location.origin : ''
+      return origin + path
+    }
+
+    async function readBody(response) {
+      try {
+        return await response.text()
+      } catch (error) {
+        return '读取响应失败：' + String(error && error.message ? error.message : error)
+      }
+    }
+
+    function explain(text, status, url) {
+      let detail = ''
+      try {
+        const parsed = JSON.parse(text)
+        if (parsed !== null && typeof parsed === 'object' && typeof parsed.error === 'string') detail = parsed.error
+      } catch (error) {
+        void error
+        const trimmed = String(text || '').trim()
+        if (trimmed !== '' && trimmed.charAt(0) !== '<') detail = trimmed.slice(0, 200)
+      }
+      const where = ' [HTTP ' + status + ' ← POST ' + url + ']'
+      return (detail !== '' ? detail : 'HTTP ' + status) + where
+    }
+
+    async function getJson(path) {
+      const url = apiUrl(path)
+      const response = await fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' } })
+      const text = await readBody(response)
+      if (!response.ok) throw new Error(explain(text, response.status, url))
+      let parsed = null
+      try {
+        parsed = JSON.parse(text)
+      } catch (error) {
+        throw new Error('返回的不是 JSON（HTTP ' + response.status + ' ← ' + url + '）')
+      }
+      if (parsed === null || typeof parsed !== 'object') throw new Error('返回内容为空（' + url + '）')
+      return parsed
+    }
+
+    async function postJson(path, body) {
+      const url = apiUrl(path)
+      const response = await fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(body === undefined ? {} : body),
+      })
+      const text = await readBody(response)
+      let parsed = null
+      try {
+        parsed = JSON.parse(text)
+      } catch (error) {
+        parsed = null
+      }
+      return { ok: response.ok, status: response.status, text, parsed, url }
+    }
+
+    /** NDJSON 流式对话 */
+    async function streamChat(payload, onDelta) {
+      const url = apiUrl('/api/workspace-assistant/chat')
+      const response = await fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const type = response.headers.get('content-type') || ''
+      if (!response.ok || !type.includes('ndjson')) {
+        const text = await readBody(response)
+        throw new Error(explain(text, response.status, url))
+      }
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let reply = ''
+      for (;;) {
+        const step = await reader.read()
+        if (step.done) break
+        buffer += decoder.decode(step.value, { stream: true })
+        for (;;) {
+          const index = buffer.indexOf(NL)
+          if (index < 0) break
+          const line = buffer.slice(0, index).trim()
+          buffer = buffer.slice(index + 1)
+          if (line === '') continue
+          let event = null
+          try {
+            event = JSON.parse(line)
+          } catch (error) {
+            continue
+          }
+          if (event === null || typeof event !== 'object') continue
+          if (event.type === 'delta' && typeof event.text === 'string') {
+            reply += event.text
+            onDelta(event.text)
+          } else if (event.type === 'done' && typeof event.reply === 'string' && event.reply !== '') {
+            reply = event.reply
+          } else if (event.type === 'error') {
+            throw new Error(typeof event.error === 'string' ? event.error : '生成失败')
+          }
+        }
+      }
+      return reply
+    }
+
+    /* --------------------------------------------------------- 自诊断上报 */
+
+    function describeRoot(node) {
+      try {
+        const root = node.getRootNode ? node.getRootNode() : null
+        if (root === null) return 'none'
+        if (root === document) return 'document'
+        if (root.nodeType === 11) return 'shadow:' + (root.host ? String(root.host.tagName || '') : '?')
+        return 'other:' + String(root.nodeName || '')
+      } catch (error) {
+        return 'error'
+      }
+    }
+
+    async function runDiagnostics(reason) {
+      const info = {
+        reason,
+        build: scope.build || '',
+        at: new Date().toISOString(),
+        href: typeof location !== 'undefined' ? String(location.href) : '',
+        origin: typeof location !== 'undefined' ? String(location.origin) : '',
+        readyState: document.readyState,
+      }
+      try {
+        const probe = document.createElement('div')
+        probe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:10px;height:10px;border-radius:7px'
+        document.body.appendChild(probe)
+        info.inlineStyleWorks = getComputedStyle(probe).borderRadius === '7px'
+        probe.remove()
+        info.styleTags = document.querySelectorAll('style').length
+        info.asideCount = document.querySelectorAll('aside').length
+        const aside = document.querySelector('aside')
+        info.asideRoot = aside === null ? 'no-aside' : describeRoot(aside)
+        const marked = document.querySelectorAll('[' + ROW_ATTR + ']')
+        info.markedRows = marked.length
+        info.buttons = document.querySelectorAll('[' + BTN_ATTR + ']').length
+        const panelHost = document.querySelector('.dswa-page')
+        info.panelRoot = panelHost === null ? 'no-panel' : describeRoot(panelHost)
+        // layout 服务到底能不能拿到、selectPanel 到底成不成
+        try {
+          const ctxObj = ctxRef
+          const layout = layoutService()
+          info.layout = {
+            hasCtx: ctxObj !== null && ctxObj !== undefined,
+            getType: ctxObj === null || ctxObj === undefined ? 'none' : typeof ctxObj.get,
+            ctxKeys: ctxObj === null || ctxObj === undefined ? [] : Object.keys(ctxObj).slice(0, 24),
+            hasLayout: layout !== null,
+            layoutKeys: layout === null ? [] : Object.keys(layout).slice(0, 24),
+            selectPanelType: layout === null ? 'none' : typeof layout.selectPanel,
+            // 注意：这里绝不能真的调 selectPanel —— 诊断会在 boot 时跑一次，会把用户正在看的对话顶掉。
+            panellistButtons: document.querySelectorAll('[data-dswa-panellist]').length,
+          }
+        } catch (layoutError) {
+          info.layout = { error: String(layoutError && layoutError.message ? layoutError.message : layoutError) }
+        }
+        if (panelHost !== null) {
+          const style = getComputedStyle(panelHost)
+          info.panelComputed = { display: style.display, flexDirection: style.flexDirection, height: style.height }
+        }
+        // 整页骨架：谁才是侧边栏容器（aside 找不到时的唯一线索）
+        const skeleton = []
+        function walk(element, depth) {
+          if (element === null || element === undefined || depth > 3 || skeleton.length > 120) return
+          const rect = element.getBoundingClientRect()
+          skeleton.push({
+            d: depth,
+            tag: element.tagName,
+            cls: String(typeof element.className === 'string' ? element.className : (element.className && element.className.baseVal) || '').slice(0, 90),
+            key: element.getAttribute('data-row-key') || '',
+            role: element.getAttribute('role') || '',
+            rect: [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)],
+            kids: element.children.length,
+            text: String(element.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 30),
+          })
+          for (let i = 0; i < element.children.length && i < 8; i += 1) walk(element.children[i], depth + 1)
+        }
+        walk(document.body, 0)
+        info.skeleton = skeleton
+        // 所有带 data-row-key 的元素（工作区行/会话行的稳定锚点）
+        const keyed = []
+        const keyedAll = document.querySelectorAll('[data-row-key]')
+        for (let i = 0; i < keyedAll.length && i < 40; i += 1) {
+          const element = keyedAll[i]
+          const rect = element.getBoundingClientRect()
+          keyed.push({
+            key: element.getAttribute('data-row-key'),
+            tag: element.tagName,
+            cls: String(typeof element.className === 'string' ? element.className : '').slice(0, 60),
+            rect: [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)],
+            buttons: element.querySelectorAll('button,[role="button"]').length,
+          })
+        }
+        info.keyed = keyed
+        info.keyedTotal = keyedAll.length
+        // 一行工作区标题的完整内部结构：按钮容器在哪、每个按钮的 aria-label 是什么
+        const firstRow = document.querySelector(ROW_SELECTOR)
+        if (firstRow !== null) {
+          const shape = []
+          function scan(element, depth) {
+            if (element === null || element === undefined || depth > 3 || shape.length > 40) return
+            shape.push({
+              d: depth,
+              tag: element.tagName,
+              cls: String(element.className || '').slice(0, 40),
+              aria: element.getAttribute('aria-label') || '',
+              title: element.getAttribute('title') || '',
+              text: String(element.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24),
+              kids: element.children.length,
+              btns: element.querySelectorAll('button,[role="button"]').length,
+            })
+            for (let i = 0; i < element.children.length && i < 8; i += 1) scan(element.children[i], depth + 1)
+          }
+          scan(firstRow, 0)
+          info.rowShape = shape
+        // 每个助理按钮到底落在哪一行、是不是重复了
+        const btnMap = []
+        document.querySelectorAll('[' + BTN_ATTR + ']').forEach((button) => {
+          const row = button.closest(ROW_SELECTOR)
+          const actions = row === null ? null : rowActionsOf(row)
+          btnMap.push({
+            id: button.getAttribute(BTN_ATTR),
+            rowKey: row === null ? 'ORPHAN' : row.getAttribute('data-row-key'),
+            inActions: actions !== null && button.parentElement === actions,
+            parentCls: button.parentElement === null ? 'null' : String(button.parentElement.className || '').slice(0, 40),
+          })
+        })
+        info.btnMap = btnMap
+          info.rowKey = firstRow.getAttribute('data-row-key')
+          info.rowHTML = String(firstRow.outerHTML || '').slice(0, 1500)
+        }
+
+        // 侧边栏结构：把候选行的几何、文本、按钮与祖先链都记下来，用来定位「工作区标题行」
+        const rowAside = document.querySelector('aside')
+        if (rowAside !== null) {
+          const all = rowAside.querySelectorAll('*')
+          const rows = []
+          for (let i = 0; i < Math.min(all.length, 4000) && rows.length < 60; i += 1) {
+            const element = all[i]
+            if (element === undefined || element.children === undefined) continue
+            const rect = element.getBoundingClientRect()
+            if (rect.width < 40 || rect.height < 14 || rect.height > 46) continue
+            if (rect.left > 460) continue
+            const text = String(element.textContent || '').trim()
+            if (text === '' || text.length > 80) continue
+            const buttons = element.querySelectorAll('button,[role="button"]')
+            const labels = []
+            for (let b = 0; b < buttons.length && b < 6; b += 1) {
+              const button = buttons[b]
+              const aria = button.getAttribute('aria-label')
+              labels.push((aria !== null ? aria : button.getAttribute(BTN_ATTR) !== null ? 'dswa' : '') || button.className || button.tagName)
+            }
+            rows.push({
+              tag: element.tagName,
+              cls: String(element.className || '').slice(0, 60),
+              text: text.slice(0, 40),
+              rect: [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)],
+              buttons: buttons.length,
+              labels,
+              marked: element.getAttribute(ROW_ATTR) !== null,
+            })
+          }
+          info.rows = rows
+        }
+      } catch (error) {
+        info.domError = String(error && error.message ? error.message : error)
+      }
+      const probes = {}
+      try {
+        const chatGet = await postJson('/api/workspace-assistant/chat', {})
+        probes.chatPostEmpty = { status: chatGet.status, url: chatGet.url, body: String(chatGet.text || '').slice(0, 160) }
+      } catch (error) {
+        probes.chatPostEmpty = { error: String(error && error.message ? error.message : error) }
+      }
+      try {
+        const digest = await getJson('/api/workspace-assistant/digest?workspace=all')
+        probes.digest = { ok: true, workspaces: Array.isArray(digest.workspaces) ? digest.workspaces.length : -1, build: digest.build || '', ms: digest.ms }
+      } catch (error) {
+        probes.digest = { ok: false, error: String(error && error.message ? error.message : error) }
+      }
+      info.probes = probes
+      try {
+        const response = await fetch(apiUrl('/api/workspace-assistant/report'), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(info),
+        })
+        info.reportStatus = response.status
+      } catch (error) {
+        info.reportStatus = 'failed'
+        info.reportError = String(error && error.message ? error.message : error)
+      }
+      try {
+        console.info('[workspace-assistant] diagnostics', JSON.stringify(info))
+      } catch (error) {
+        void error
+      }
+      return info
+    }
+
+    /* ------------------------------------------------------- Markdown 小渲染 */
+
+    function inlineParts(text, keyPrefix) {
+      const parts = []
+      let rest = String(text)
+      let index = 0
+      for (;;) {
+        const bold = rest.indexOf('**')
+        const tick = rest.indexOf('`')
+        let at = -1
+        let kind = ''
+        if (bold >= 0 && (tick < 0 || bold < tick)) {
+          at = bold
+          kind = 'bold'
+        } else if (tick >= 0) {
+          at = tick
+          kind = 'code'
+        }
+        if (at < 0) break
+        const close = rest.indexOf(kind === 'bold' ? '**' : '`', at + (kind === 'bold' ? 2 : 1))
+        if (close < 0) break
+        if (at > 0) parts.push(rest.slice(0, at))
+        const body = rest.slice(at + (kind === 'bold' ? 2 : 1), close)
+        parts.push(h(kind === 'bold' ? 'strong' : 'code', {
+          key: keyPrefix + '-' + index,
+          style: kind === 'bold'
+            ? { fontWeight: 600 }
+            : { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '12px', padding: '1px 4px', borderRadius: '4px', background: C.layer2 },
+        }, body))
+        index += 1
+        rest = rest.slice(close + (kind === 'bold' ? 2 : 1))
+      }
+      if (rest !== '') parts.push(rest)
+      return parts
+    }
+
+    /** 够用的子集：代码围栏、- 列表、###/#### 小标题、段落 */
+    function Rich(props) {
+      const text = String(props.text || '')
+      const chunks = text.split('```')
+      const nodes = []
+      chunks.forEach((chunk, chunkIndex) => {
+        if (chunkIndex % 2 === 1) {
+          const lines = chunk.split(NL)
+          const first = lines.length > 0 ? lines[0].trim() : ''
+          const body = first !== '' && first.length <= 16 && first.indexOf(' ') < 0 ? lines.slice(1).join(NL) : chunk
+          nodes.push(h('pre', {
+            key: 'code-' + chunkIndex,
+            style: { margin: '8px 0', padding: '10px 12px', overflowX: 'auto', borderRadius: '8px', background: C.layer1, border: '1px solid ' + C.border1 },
+          }, h('code', { style: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '12px', lineHeight: 1.6, whiteSpace: 'pre' } }, body.replace(/\n$/, ''))))
+          return
+        }
+        let list = null
+        let paragraph = []
+        const flushParagraph = () => {
+          if (paragraph.length === 0) return
+          nodes.push(h('p', { key: 'p-' + chunkIndex + '-' + nodes.length, style: { margin: '0 0 8px' } }, inlineParts(paragraph.join(' '), 'p' + chunkIndex + nodes.length)))
+          paragraph = []
+        }
+        const flushList = () => {
+          if (list === null) return
+          nodes.push(h('ul', { key: 'ul-' + chunkIndex + '-' + nodes.length, style: { margin: '4px 0 8px', paddingLeft: '18px' } }, list))
+          list = null
+        }
+        chunk.split(NL).forEach((rawLine) => {
+          const line = rawLine.replace(/\s+$/, '')
+          if (line.trim() === '') {
+            flushParagraph()
+            flushList()
+            return
+          }
+          const trimmed = line.trim()
+          let hashes = 0
+          while (hashes < trimmed.length && trimmed.charAt(hashes) === '#') hashes += 1
+          if (hashes >= 2 && hashes <= 4 && trimmed.charAt(hashes) === ' ') {
+            flushParagraph()
+            flushList()
+            const heading = trimmed.slice(hashes + 1)
+            nodes.push(h('div', {
+              key: 'h-' + chunkIndex + '-' + nodes.length,
+              style: hashes <= 3
+                ? { fontSize: '13px', fontWeight: 600, margin: '12px 0 6px' }
+                : { fontSize: '12px', fontWeight: 600, margin: '10px 0 5px', color: C.dim },
+            }, heading))
+            return
+          }
+          if (trimmed.charAt(0) === '-' || trimmed.charAt(0) === '*') {
+            const space = trimmed.charAt(1) === ' ' ? 2 : 0
+            if (space === 2) {
+              flushParagraph()
+              if (list === null) list = []
+              list.push(h('li', { key: 'li-' + chunkIndex + '-' + nodes.length + '-' + list.length, style: { margin: '2px 0' } }, inlineParts(trimmed.slice(2), 'li' + list.length)))
+              return
+            }
+          }
+          flushList()
+          paragraph.push(trimmed)
+        })
+        flushParagraph()
+        flushList()
+      })
+      return h('div', { style: { fontSize: '13px', lineHeight: 1.72 } }, nodes)
+    }
+
+    /* ------------------------------------------------------------ 面板 */
+
+    const SUGGESTS = [
+      '现在有什么在等我处理？',
+      '工作区总览：几个会话，各自在干啥？',
+      '哪个会话停得最久？值不值得接着做？',
+      '复盘最近活动的那个会话',
+    ]
+
+    function statusDot(session, size) {
+      const px = size || 6
+      return h('i', { style: { width: px + 'px', height: px + 'px', borderRadius: '50%', background: STATUS_COLOR[session.status.key] || C.dim, flex: 'none', display: 'inline-block' } })
+    }
+
+    /* ================================================================
+     * 原生会话层
+     *
+     * 这一版不再自己拼流式聊天，而是直接用 DSH 客户端的会话对象层：
+     *   sessions.create() → sessions.retain() → binding.session / binding.eventSource
+     * 于是「模型选择 / 思维链 / 子代理任务 / /compact」全部是宿主原生能力，
+     * 我们只负责把它们摆出来，再加上本插件自己的「工作区摘要记忆」。
+     * ================================================================ */
+
+    const ASSIST_SESSIONS = new Map()   // workspaceId -> { sessionId, reference }
+
+    function sessionsService() {
+      if (ctxRef === null) return null
+      try {
+        if (ctxRef.sessions !== undefined && ctxRef.sessions !== null) return ctxRef.sessions
+        if (typeof ctxRef.get === 'function') return ctxRef.get('sessions')
+      } catch (ignored) { void ignored }
+      return null
+    }
+
+    function modelDirectoryFor(sessionId) {
+      const svc = modelDirectoryService
+      if (svc === null || svc === undefined) return null
+      try {
+        return svc.directoryFor(sessionId) || null
+      } catch (ignored) { void ignored }
+      return null
+    }
+
+    function partText(part) {
+      if (part === null || typeof part !== 'object') return ''
+      if (part.type === 'text' && typeof part.text === 'string') return part.text
+      if (typeof part.text === 'string') return part.text
+      return ''
+    }
+
+    function messageText(message) {
+      if (message === null || message === undefined) return ''
+      const content = Array.isArray(message.content) ? message.content : []
+      const joined = content.map(partText).filter(function (item) { return item !== '' }).join(NL)
+      if (joined !== '') return joined.trim()
+      if (typeof message.text === 'string') return message.text.trim()
+      return ''
+    }
+
+    /** 从落盘的 stream 记录里还原思维链（reasoning-chunks） */
+    function reasoningOf(data) {
+      const stream = data !== null && data !== undefined && Array.isArray(data.stream) ? data.stream : []
+      const out = []
+      stream.forEach(function (item) {
+        if (item === null || typeof item !== 'object') return
+        if (item.type === 'reasoning-chunks' && Array.isArray(item.texts)) out.push(item.texts.join(''))
+      })
+      return out.join(NL).trim()
+    }
+
+    function dataOf(event) {
+      if (event === null || typeof event !== 'object') return null
+      return event.data !== null && typeof event.data === 'object' ? event.data : event
+    }
+
+    const SUBAGENT_TOOL = /^(subagent|subagent_fork|workflow|spawn_|team_)/i
+
+    const TURN_END_TEXT = {
+      completed: '本轮已完成',
+      aborted: '本轮被中止',
+      blocked: '被拦下了',
+      error: '出错停止',
+      'max-tokens': '上下文超限',
+      interrupted: '被打断',
+      forked: '已分叉',
+    }
+
+    function clipText(value, max) {
+      const text = String(value === undefined || value === null ? '' : value)
+      return text.length <= max ? text : text.slice(0, max) + '…'
+    }
+
+    /**
+     * 把事件窗口折成「可渲染的块」。
+     * 后悔药：任何字段形状对不上都只跳过，绝不让渲染整块崩掉。
+     */
+    function buildBlocks(entries) {
+      const blocks = []
+      if (!Array.isArray(entries)) return blocks
+      let live = null
+      let seq = 0
+
+      const push = function (block) {
+        seq += 1
+        block.key = 'b' + seq
+        blocks.push(block)
+      }
+      const flushLive = function () {
+        if (live === null) return
+        if (live.reasoning === '' && live.text === '') { live = null; return }
+        push({ kind: 'assistant', text: live.text.trim(), reasoning: live.reasoning.trim() })
+        live = null
+      }
+
+      entries.forEach(function (entry) {
+        if (entry === null || typeof entry !== 'object') return
+        if (entry.type === 'transient') {
+          const chunk = entry.event !== null && entry.event !== undefined && entry.event.data !== null && typeof entry.event.data === 'object'
+            ? entry.event.data.chunk
+            : null
+          if (chunk === null || typeof chunk !== 'object') return
+          if (live === null) live = { reasoning: '', text: '' }
+          if (chunk.type === 'reasoning-delta' && typeof chunk.text === 'string') live.reasoning += chunk.text
+          else if (chunk.type === 'text-delta' && typeof chunk.text === 'string') live.text += chunk.text
+          return
+        }
+        const event = entry.event
+        if (event === null || event === undefined || typeof event.type !== 'string') return
+        const data = dataOf(event)
+        if (data === null) return
+
+        if (event.type === 'turn/start') {
+          flushLive()
+          push({ kind: 'divider', text: '第 ' + String(data.turn === undefined ? '' : data.turn) + ' 轮' })
+          return
+        }
+        if (event.type === 'user/message') {
+          const text = messageText(data)
+          if (text !== '') push({ kind: 'user', text: text })
+          return
+        }
+        if (event.type === 'assistant/message') {
+          flushLive()
+          const text = messageText(data.message !== undefined ? data.message : data)
+          const reasoning = reasoningOf(data)
+          if (text !== '' || reasoning !== '') push({ kind: 'assistant', text: text, reasoning: reasoning })
+          return
+        }
+        if (event.type === 'tool/call') {
+          flushLive()
+          const name = typeof data.name === 'string' ? data.name : 'tool'
+          let args = data.arguments
+          if (args !== null && typeof args === 'object') {
+            try { args = JSON.stringify(args) } catch (ignored) { args = String(args); void ignored }
+          }
+          push({ kind: 'tool', name: name, subagent: SUBAGENT_TOOL.test(name), text: clipText(String(args === undefined ? '' : args), 600) })
+          return
+        }
+        if (event.type === 'tool/result') {
+          const failed = data.error !== null && data.error !== undefined
+          const text = messageText(data.message)
+          push({ kind: 'result', failed: failed, text: clipText(text, 400), error: failed ? String(data.error.name || data.error.code || 'error') : '' })
+          return
+        }
+        if (event.type === 'turn/end') {
+          flushLive()
+          const reason = typeof data.reason === 'string' ? data.reason : ''
+          if (reason !== '' && reason !== 'completed') {
+            push({ kind: 'note', failed: reason === 'error' || reason === 'max-tokens', text: TURN_END_TEXT[reason] || ('本轮结束：' + reason) })
+          }
+        }
+      })
+      flushLive()
+      return blocks
+    }
+
+    function useSnapshot(observable) {
+      const [, bump] = React.useState(0)
+      React.useEffect(function () {
+        if (observable === null || observable === undefined || typeof observable.subscribe !== 'function') return undefined
+        const off = observable.subscribe(function () { bump(function (n) { return n + 1 }) })
+        return typeof off === 'function' ? off : function () { if (typeof observable.unsubscribe === 'function') observable.unsubscribe() }
+      }, [observable])
+      if (observable === null || observable === undefined || typeof observable.getSnapshot !== 'function') return null
+      return observable.getSnapshot()
+    }
+
+    /* ---- 单块渲染 ---- */
+
+    function Reasoning(props) {
+      const [open, setOpen] = React.useState(false)
+      if (props.text === '') return null
+      return h('div', { style: { margin: '0 0 8px' } }, [
+        h('button', {
+          key: 't',
+          onClick: function () { setOpen(function (v) { return !v }) },
+          style: {
+            display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer',
+            fontSize: '11px', padding: '2px 8px', borderRadius: '999px',
+            border: '1px solid ' + C.border1, background: 'transparent', color: C.dim,
+          },
+        }, (open ? '▾ ' : '▸ ') + '思考过程'),
+        open
+          ? h('div', {
+            key: 'b',
+            style: {
+              marginTop: '6px', padding: '8px 10px', borderRadius: '8px', fontSize: '12px', lineHeight: 1.7,
+              borderLeft: '2px solid ' + C.border2, background: C.layer1, color: C.dim, whiteSpace: 'pre-wrap',
+            },
+          }, props.text)
+          : null,
+      ])
+    }
+
+    function ToolCard(props) {
+      const [open, setOpen] = React.useState(false)
+      const accent = props.subagent ? C.brand : C.dim
+      return h('div', {
+        style: {
+          border: '1px solid ' + (props.subagent ? C.border2 : C.border1), borderRadius: '10px',
+          background: C.layer1, padding: '7px 10px', fontSize: '12px',
+        },
+      }, [
+        h('div', {
+          key: 'h',
+          onClick: function () { setOpen(function (v) { return !v }) },
+          style: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: accent },
+        }, [
+          h('span', { key: 'i', style: { fontSize: '11px' } }, props.subagent ? '◆ 子智能体' : '⚙'),
+          h('span', { key: 'n', style: { fontWeight: 500 } }, props.name),
+          h('span', { key: 'm', style: { marginLeft: 'auto', color: C.dim, fontSize: '11px' } }, open ? '收起' : '展开'),
+        ]),
+        open
+          ? h('pre', {
+            key: 'p',
+            style: {
+              margin: '6px 0 0', padding: 0, border: 0, background: 'transparent', color: C.dim,
+              fontSize: '11px', lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-all', maxHeight: '220px', overflowY: 'auto',
+            },
+          }, props.text || '（无参数）')
+          : null,
+      ])
+    }
+
+    function Block(props) {
+      const block = props.block
+      if (block.kind === 'user') {
+        return h('div', { style: { display: 'flex', justifyContent: 'flex-end' } },
+          h('div', {
+            style: {
+              maxWidth: '86%', fontSize: '13px', lineHeight: 1.7, padding: '8px 12px',
+              borderRadius: '12px 12px 4px 12px', background: C.layer2, whiteSpace: 'pre-wrap',
+            },
+          }, block.text))
+      }
+      if (block.kind === 'assistant') {
+        return h('div', { style: { display: 'flex' } },
+          h('div', { style: { maxWidth: '92%', minWidth: 0 } }, [
+            block.reasoning !== undefined && block.reasoning !== ''
+              ? h(Reasoning, { key: 'r', text: block.reasoning })
+              : null,
+            block.text === ''
+              ? h('div', { key: 't', style: { fontSize: '12px', color: C.dim } }, '（思考完成，没有输出文字）')
+              : h(Rich, { key: 't', text: block.text }),
+          ]))
+      }
+      if (block.kind === 'tool') return h(ToolCard, { name: block.name, text: block.text, subagent: block.subagent })
+      if (block.kind === 'result') {
+        return h('div', {
+          style: {
+            fontSize: '11px', lineHeight: 1.6, padding: '5px 10px', borderRadius: '8px',
+            background: 'transparent', border: '1px dashed ' + (block.failed ? C.err : C.border1),
+            color: block.failed ? C.err : C.dim, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: '140px', overflowY: 'auto',
+          },
+        }, (block.failed ? '✕ ' + block.error + '：' : '↳ ') + (block.text === '' ? '（无内容）' : block.text))
+      }
+      if (block.kind === 'divider') {
+        return h('div', {
+          style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '10px', color: C.dim },
+        }, [
+          h('span', { key: 'l', style: { flex: 1, height: '1px', background: C.border1 } }),
+          h('span', { key: 't' }, block.text),
+          h('span', { key: 'r', style: { flex: 1, height: '1px', background: C.border1 } }),
+        ])
+      }
+      return h('div', { style: { fontSize: '12px', color: block.failed ? C.err : C.dim } }, block.text)
+    }
+
+    /* ---- 模型选择器（照抄原版的位置：输入框那一排） ---- */
+
+    function ModelPicker(props) {
+      const directory = props.directory
+      const snapshot = useSnapshot(directory !== null && directory !== undefined ? directory.store : null)
+      React.useEffect(function () {
+        if (directory === null || directory === undefined) return undefined
+        try { if (typeof directory.load === 'function') Promise.resolve(directory.load()).catch(function () {}) } catch (ignored) { void ignored }
+        return function () { try { if (typeof directory.dispose === 'function') directory.dispose() } catch (ignored) { void ignored } }
+      }, [directory])
+
+      if (snapshot === null) {
+        return h('span', { style: { fontSize: '11px', color: C.dim, flex: 'none' } }, '模型：不可用')
+      }
+      const groups = Array.isArray(snapshot.groups) ? snapshot.groups : []
+      const current = snapshot.current
+      const value = current !== null && current !== undefined && typeof current.provider === 'string'
+        ? current.provider + '/' + String(current.model)
+        : ''
+      const options = []
+      groups.forEach(function (group, gi) {
+        const models = Array.isArray(group.models) ? group.models : []
+        models.forEach(function (model, mi) {
+          const id = String(group.provider === undefined ? group.id : group.provider) + '/' + String(model.id)
+          const label = (group.name || group.provider || group.id || '') + ' · ' + (model.name || model.id)
+          options.push(h('option', { key: 'o' + gi + '-' + mi, value: id }, label))
+        })
+      })
+      if (options.length === 0) {
+        options.push(h('option', { key: 'none', value: '' }, snapshot.status === 'loading' ? '正在读取模型…' : '没有可用模型'))
+      }
+      return h('select', {
+        value: value,
+        title: '模型',
+        disabled: snapshot.status === 'loading' || snapshot.pending === true,
+        onChange: function (event) {
+          const parts = String(event.target.value).split('/')
+          if (parts.length !== 2 || parts[0] === '' || parts[1] === '') return
+          try {
+            Promise.resolve(directory.select({ provider: parts[0], model: parts[1] })).catch(function (failure) {
+              try { console.warn('[workspace-assistant] 选模型失败', failure) } catch (ignored) { void ignored }
+            })
+          } catch (ignored) { void ignored }
+        },
+        style: {
+          fontSize: '11px', padding: '3px 6px', borderRadius: '7px', maxWidth: '230px', flex: 'none',
+          background: C.layer1, color: C.text, border: '1px solid ' + C.border1,
+        },
+      }, options)
+    }
+
+    /** 首轮把工作区摘要作为固定上下文一起交给助理（之后靠对话记忆） */
+    function digestAsText(digest, workspaceId) {
+      const all = digest !== null && digest !== undefined && Array.isArray(digest.workspaces) ? digest.workspaces : []
+      const picked = workspaceId === undefined || workspaceId === '' || workspaceId === 'all'
+        ? all
+        : all.filter(function (item) { return item.id === workspaceId })
+      if (picked.length === 0) return ''
+      const lines = [
+        '【工作区上下文快照】以下是我从 DSH 会话投影里读到的现状，供你判断当前局面；除非我明确要求，不要复述这张表。',
+        '',
+      ]
+      picked.forEach(function (ws) {
+        lines.push('## ' + ws.title + '（' + ws.path + '）')
+        const list = Array.isArray(ws.sessions) ? ws.sessions : []
+        list.forEach(function (item) {
+          const bits = ['- #' + item.shortId, '「' + (item.title || '未命名') + '」', '状态：' + item.status.label]
+          if (item.asked) bits.push('在做：' + item.asked)
+          if (item.said) bits.push('最近说：' + item.said)
+          if (item.pending) bits.push('待处理：' + item.pending)
+          lines.push(bits.join(' | '))
+        })
+        lines.push('')
+      })
+      return lines.join(NL).trim()
+    }
+
+    /* ---- 面板本体 ---- */
+
+    function AssistantPanel() {
+      const current = useScope()
+      const [digest, setDigest] = React.useState(scope.digest)
+      const [loading, setLoading] = React.useState(false)
+      const [draft, setDraft] = React.useState('')
+      const [error, setError] = React.useState('')
+      const [ms, setMs] = React.useState(0)
+      const [directory, setDirectory] = React.useState(null)
+      const [, bump] = React.useState(0)
+      const sessionRef = React.useRef(null)
+
+      const workspaces = digest !== null && digest !== undefined && Array.isArray(digest.workspaces) ? digest.workspaces : []
+      const activeId = current.workspaceId
+      const active = workspaces.find(function (item) { return item.id === activeId }) || null
+      const sessions = active !== null ? active.sessions : workspaces.flatMap(function (item) { return item.sessions })
+      const headline = active !== null ? active.title : '全部工作区'
+      const counts = active !== null
+        ? active.counts
+        : workspaces.reduce(function (sum, item) {
+          return {
+            sessions: sum.sessions + item.counts.sessions,
+            running: sum.running + item.counts.running,
+            waiting: sum.waiting + item.counts.waiting,
+            error: sum.error + item.counts.error,
+            live: sum.live + item.counts.live,
+          }
+        }, { sessions: 0, running: 0, waiting: 0, error: 0, live: 0 })
+
+      /* ---------- 摘要（本插件专有：工作区记忆） ---------- */
+      const refresh = React.useCallback(function (force) {
+        setLoading(true)
+        const started = Date.now()
+        getJson('/api/workspace-assistant/digest?workspace=all' + (force ? '&force=1' : ''))
+          .then(function (payload) {
+            setDigest(payload)
+            setScope({ digest: payload, build: payload.build || '' })
+            setMs(Date.now() - started)
+            setError('')
+          })
+          .catch(function (failure) { setError('摘要没读出来：' + String(failure && failure.message ? failure.message : failure)) })
+          .then(function () { setLoading(false) })
+      }, [])
+
+      React.useEffect(function () { refresh(false) }, [refresh])
+
+      /* ---------- 拿到（或新建）本工作区的助理会话 ---------- */
+      React.useEffect(function () {
+        const workspaceId = current.workspaceId
+        const svc = sessionsService()
+        if (svc === null) { setError('客户端会话服务不可用'); return }
+        let entry = ASSIST_SESSIONS.get(workspaceId)
+        if (entry !== undefined && entry !== null && entry.reference !== null) {
+          if (sessionRef.current === entry.reference) return
+          try { if (sessionRef.current !== null && typeof sessionRef.current.release === 'function') sessionRef.current.release() } catch (ignored) { void ignored }
+          sessionRef.current = entry.reference
+          setDirectory(modelDirectoryFor(entry.sessionId))
+          bump(function (n) { return n + 1 })
+          return
+        }
+        if (entry === undefined || entry === null) {
+          entry = { sessionId: '', reference: null, pending: false }
+          ASSIST_SESSIONS.set(workspaceId, entry)
+        }
+        if (entry.pending) return
+        entry.pending = true
+        setError('')
+        Promise.resolve(svc.create(workspaceId === 'all' ? {} : { workspaceId: workspaceId }))
+          .then(function (id) {
+            entry.sessionId = String(id)
+            return Promise.resolve(svc.retain(entry.sessionId, { source: 'controllerOperation' }))
+          })
+          .then(function (reference) {
+            entry.reference = reference
+            entry.pending = false
+            if (sessionRef.current !== null && typeof sessionRef.current.release === 'function') {
+              try { sessionRef.current.release() } catch (ignored) { void ignored }
+            }
+            sessionRef.current = reference
+            setDirectory(modelDirectoryFor(entry.sessionId))
+            bump(function (n) { return n + 1 })
+          })
+          .catch(function (failure) {
+            entry.pending = false
+            ASSIST_SESSIONS.delete(workspaceId)
+            setError('建会话失败：' + String(failure && failure.message ? failure.message : failure))
+          })
+      }, [current.workspaceId])
+
+      /* ---------- 订阅会话快照与事件窗口 ---------- */
+      const reference = sessionRef.current
+      const session = reference !== null && reference !== undefined ? reference.binding.session : null
+      const eventSource = reference !== null && reference !== undefined ? reference.binding.eventSource : null
+      const snap = useSnapshot(session)
+      const win = useSnapshot(eventSource)
+      const blocks = win !== null && Array.isArray(win.entries) ? buildBlocks(win.entries) : []
+      const running = snap !== null && snap !== undefined && snap.running === true
+      const subagent = snap !== null && snap !== undefined ? snap.subagent : null
+      const promptError = snap !== null && snap !== undefined ? snap.promptError : null
+      const openState = snap !== null && snap !== undefined && typeof snap.openState === 'string' ? snap.openState : ''
+
+      const send = function (text) {
+        const message = String(text === undefined || text === null ? '' : text).trim()
+        if (message === '') return
+        if (session === null) { setError('会话还没准备好，稍等一下再发'); return }
+        if (running) { setError('这一轮还在跑，等它结束或点 ■ 停下'); return }
+        setError('')
+        setDraft('')
+        let content = [{ type: 'text', text: message }]
+        if (blocks.length === 0) {
+          const brief = digestAsText(digest, current.workspaceId)
+          if (brief !== '') content = [{ type: 'text', text: brief }, { type: 'text', text: message }]
+        }
+        try {
+          Promise.resolve(session.prompt(content, 'queue')).then(function (result) {
+            if (result !== null && result !== undefined && result.ok === false) {
+              setError('发送被拒：' + String(result.error && result.error.message ? result.error.message : result.error))
+            }
+          }).catch(function (failure) {
+            setError('发送失败：' + String(failure && failure.message ? failure.message : failure))
+          })
+        } catch (failure) {
+          setError('发送失败：' + String(failure && failure.message ? failure.message : failure))
+        }
+      }
+
+      const runCommand = function (line) {
+        if (session === null) { setError('会话还没准备好'); return }
+        try {
+          Promise.resolve(session.command(line)).then(function (result) {
+            if (result !== null && result !== undefined && result.ok === false) {
+              setError('命令失败：' + String(result.error && result.error.message ? result.error.message : result.error))
+              return
+            }
+            const value = result !== null && result !== undefined ? result.value : undefined
+            if (value !== null && value !== undefined && value.matched === false) setError('宿主没有这个命令：' + line)
+          }).catch(function (failure) {
+            setError('命令失败：' + String(failure && failure.message ? failure.message : failure))
+          })
+        } catch (failure) {
+          setError('命令失败：' + String(failure && failure.message ? failure.message : failure))
+        }
+      }
+
+      const stop = function () {
+        if (session === null) return
+        try { Promise.resolve(session.cancel()).catch(function () {}) } catch (ignored) { void ignored }
+      }
+
+      const useSession = function (item) {
+        setScope({ sessionId: item.id })
+        setDraft('复盘 #' + item.shortId + '「' + (item.title || '未命名') + '」：它做到哪一步了，还剩什么？')
+      }
+
+      /* ---------- 顶栏 ---------- */
+      const statusBits = [
+        counts.sessions + ' 个会话',
+        counts.running + ' 在跑',
+        counts.waiting + ' 等你',
+      ]
+      if (running) statusBits.push('助理正在干活')
+      if (subagent !== null && subagent !== undefined) statusBits.push('已派子智能体')
+      if (ms > 0) statusBits.push('摘要 ' + ms + ' ms')
+
+      const header = h('div', {
+        style: { flex: 'none', display: 'flex', alignItems: 'center', gap: '10px', padding: '12px 20px', borderBottom: '1px solid ' + C.border1 },
+      }, [
+        h('div', {
+          key: 'avatar',
+          style: { width: '26px', height: '26px', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px', background: C.layer2, color: C.brand, flex: 'none' },
+        }, '✦'),
+        h('div', { key: 'title', style: { flex: 1, minWidth: 0 } }, [
+          h('div', { key: 'name', style: { fontSize: '13px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, '工作区助理 · ' + headline),
+          h('div', { key: 'sub', style: { fontSize: '11px', color: C.dim, marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, statusBits.join(' · ')),
+        ]),
+        h('select', {
+          key: 'pick',
+          value: activeId,
+          onChange: function (event) { setScope({ workspaceId: event.target.value, sessionId: '' }) },
+          style: {
+            fontSize: '11px', padding: '3px 6px', borderRadius: '6px', maxWidth: '170px',
+            background: C.layer1, color: C.text, border: '1px solid ' + C.border1, flex: 'none',
+          },
+        }, [
+          h('option', { key: 'all', value: 'all' }, '全部工作区'),
+          ...workspaces.map(function (item) { return h('option', { key: item.id, value: item.id }, item.title + '（' + item.counts.sessions + '）') }),
+        ]),
+        h('button', {
+          key: 'refresh',
+          title: loading ? '正在重算摘要' : '重新计算摘要',
+          onClick: function () { refresh(true) },
+          style: {
+            flex: 'none', width: '26px', height: '26px', borderRadius: '7px', cursor: 'pointer',
+            border: '1px solid ' + C.border1, background: C.layer1, color: C.dim, fontSize: '12px', lineHeight: 1,
+          },
+        }, loading ? '·' : '↻'),
+      ])
+
+      /* ---------- 会话芯片：本插件专有的工作区记忆 ---------- */
+      const chips = h('div', {
+        style: { flex: 'none', display: 'flex', flexWrap: 'nowrap', gap: '6px', padding: '8px 20px', overflowX: 'auto', overflowY: 'hidden', borderBottom: '1px solid ' + C.border1, scrollbarWidth: 'thin' },
+      }, sessions.slice(0, 12).map(function (item) {
+        const on = current.sessionId !== '' && current.sessionId === item.id
+        return h('button', {
+          key: item.id,
+          onClick: function () { useSession(item) },
+          title: (item.title || '未命名') + ' · ' + item.status.label + (item.said ? NL + NL + item.said : ''),
+          style: {
+            flex: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer',
+            fontSize: '11px', padding: '3px 9px', borderRadius: '999px', maxWidth: '280px',
+            border: '1px solid ' + (on ? C.brand : C.border1),
+            background: on ? 'transparent' : C.layer1,
+            color: on ? C.brand : C.dim,
+          },
+        }, [
+          statusDot(item, 5),
+          h('span', { key: 't', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+            '#' + item.shortId + ' ' + (item.title || '未命名')),
+        ])
+      }))
+
+      /* ---------- 消息流 ---------- */
+      const body = []
+      if (blocks.length === 0) {
+        body.push(h('div', { key: 'empty', style: { maxWidth: '620px', margin: '0 auto', textAlign: 'center' } }, [
+          h('div', { key: 'h', style: { fontSize: '16px', fontWeight: 600, marginBottom: '6px' } }, '工作区助理'),
+          h('div', { key: 'p', style: { fontSize: '12px', color: C.dim, lineHeight: 1.7, marginBottom: '18px' } },
+            '我知道这个工作区里每个会话在做什么、停在哪。可以问我现状、复盘某个会话，或者让我把下一步写成能直接粘过去的指令 —— 难一点的活我会派给子智能体。'),
+          h('div', { key: 's', style: { display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'center' } },
+            SUGGESTS.map(function (text) {
+              return h('button', {
+                key: text,
+                onClick: function () { send(text) },
+                style: {
+                  fontSize: '12px', cursor: 'pointer', padding: '7px 12px', borderRadius: '8px',
+                  border: '1px solid ' + C.border1, background: C.layer1, color: C.text,
+                },
+              }, text)
+            })),
+        ]))
+      }
+      blocks.forEach(function (block) { body.push(h(Block, { key: block.key, block: block })) })
+      if (running) {
+        body.push(h('div', { key: 'thinking', style: { fontSize: '12px', color: C.dim, display: 'flex', alignItems: 'center', gap: '6px' } }, [
+          h('span', { key: 'd', style: { width: '6px', height: '6px', borderRadius: '50%', background: C.brand, display: 'inline-block' } }),
+          '正在干活…',
+        ]))
+      }
+      let failureText = error
+      if (failureText === '' && openState === 'error' && snap.openError !== undefined && snap.openError !== null) {
+        failureText = '会话打不开：' + String(snap.openError.message || snap.openError)
+      }
+      if (failureText === '' && promptError !== null && promptError !== undefined) {
+        failureText = '上一次发送没成功：' + String(promptError.error && promptError.error.message ? promptError.error.message : promptError.error)
+      }
+      if (failureText !== '') {
+        body.push(h('div', { key: 'error', style: { fontSize: '12px', color: C.err, lineHeight: 1.6, wordBreak: 'break-all' } }, failureText))
+      }
+
+      const stream = h('div', {
+        style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '20px 20px 10px' },
+      }, h('div', {
+        style: {
+          maxWidth: '780px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '12px',
+          minHeight: '100%', justifyContent: blocks.length === 0 ? 'center' : 'flex-start',
+        },
+      }, body))
+
+      /* ---------- 输入区 ---------- */
+      const scopeText = current.sessionId !== '' ? sessions.find(function (item) { return item.id === current.sessionId }) : null
+      const canSend = draft.trim() !== '' && session !== null && !running
+      const composer = h('div', { style: { flex: 'none', padding: '10px 20px 14px' } }, [
+        h('div', {
+          key: 'box',
+          style: { maxWidth: '780px', margin: '0 auto', border: '1px solid ' + C.border2, borderRadius: '12px', background: C.layer1, padding: '8px 10px 6px' },
+        }, [
+          h('textarea', {
+            key: 'input',
+            value: draft,
+            rows: 1,
+            placeholder: '问点什么，或者直接让它复盘某个会话…（Enter 发送，Shift+Enter 换行）',
+            onChange: function (event) { setDraft(event.target.value) },
+            onKeyDown: function (event) {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                send(draft)
+              }
+            },
+            style: {
+              width: '100%', border: 0, outline: 0, resize: 'none', background: 'transparent',
+              color: C.text, fontSize: '13px', lineHeight: 1.6, minHeight: '24px', maxHeight: '180px',
+              fontFamily: 'inherit', display: 'block', boxSizing: 'border-box',
+            },
+          }),
+          h('div', { key: 'row', style: { display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' } }, [
+            h('div', {
+              key: 'scope',
+              style: { fontSize: '11px', color: C.dim, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
+            }, scopeText !== null && scopeText !== undefined
+              ? h('span', null, [
+                '锁定 ',
+                h('b', {
+                  key: 'x',
+                  onClick: function () { setScope({ sessionId: '' }) },
+                  style: { color: C.brand, fontWeight: 500, cursor: 'pointer' },
+                }, '#' + scopeText.shortId + ' ×'),
+              ])
+              : '范围：' + headline),
+            h(ModelPicker, { key: 'model', directory: directory }),
+            h('button', {
+              key: 'compact',
+              title: '压缩上下文（宿主原生 /compact）',
+              onClick: function () { runCommand('/compact') },
+              style: {
+                flex: 'none', cursor: 'pointer', fontSize: '11px', padding: '3px 8px', borderRadius: '7px',
+                border: '1px solid ' + C.border1, background: 'transparent', color: C.dim, lineHeight: 1.6,
+              },
+            }, '/compact'),
+            running
+              ? h('button', {
+                key: 'stop',
+                title: '停下当前这一轮',
+                onClick: stop,
+                style: {
+                  marginLeft: 'auto', flex: 'none', width: '26px', height: '26px', borderRadius: '7px',
+                  border: '1px solid ' + C.border2, background: 'transparent', color: C.text, cursor: 'pointer', fontSize: '11px', lineHeight: 1,
+                },
+              }, '■')
+              : h('button', {
+                key: 'send',
+                disabled: !canSend,
+                onClick: function () { send(draft) },
+                style: {
+                  marginLeft: 'auto', flex: 'none', width: '26px', height: '26px', borderRadius: '7px',
+                  border: 0, cursor: canSend ? 'pointer' : 'default',
+                  color: '#fff', background: C.brand, fontSize: '13px', lineHeight: 1,
+                  opacity: canSend ? 1 : 0.45,
+                },
+              }, '↑'),
+          ]),
+        ]),
+        h('div', {
+          key: 'foot',
+          style: { maxWidth: '780px', margin: '6px auto 0', fontSize: '10px', color: C.dim, display: 'flex', gap: '8px', flexWrap: 'wrap' },
+        }, [
+          h('span', { key: 'a' }, '这是一个真实的 DSH 会话：模型、思维链、子智能体、/compact 都是原生的'),
+          scope.build !== '' ? h('span', { key: 'b' }, '· ' + scope.build) : null,
+        ]),
+      ])
+
+      return h('div', {
+        className: 'dswa-page',
+        style: {
+          display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, width: '100%',
+          boxSizing: 'border-box', overflow: 'hidden', color: C.text, fontFamily: 'inherit',
+        },
+      }, [header, chips, stream, composer])
+    }
+
+    /* ------------------------------------------------- 侧边栏入口 DOM 注入 */
+
+/**
+ * 目标位置（照抄 ui-workspace 自己的结构，不是猜的）：
+ *
+ *   <div data-row-key="workspace:<workspaceId>" role="treeitem">   ← 工作区标题行
+ *     ...
+ *     <span class="..._rowActions">
+ *       [⋯ 工作区菜单]  [⊕ 新建会话]
+ *     </span>
+ *   </div>
+ *
+ * ui-workspace 的源码里这一行只留了两个按钮，没有给插件留槽位，
+ * 所以只能 DOM 注入：把「助理」按钮插进 role="treeitem" 的 rowActions，
+ * 排在 ⊕ 之前（也就是 ⋯ 与 ⊕ 之间）。
+ *
+ * 选择器只用 data-row-key 与 role="treeitem" —— 这是组件自己写死的结构属性，
+ * 不像 class 名那样每次都变。插入前校验「这一行里确实有至少两个按钮」，
+ * 结构不对就什么都不做。
+ */
+
+const ROW_SELECTOR = '[data-row-key^="workspace:"]'
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+function iconNode() {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.4')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.style.display = 'block'
+  svg.style.pointerEvents = 'none'
+  const bubble = document.createElementNS(SVG_NS, 'path')
+  bubble.setAttribute('d', 'M2.4 6.2a3.5 3.5 0 0 1 3.5-3.5h4.2a3.5 3.5 0 0 1 3.5 3.5v2.1a3.5 3.5 0 0 1-3.5 3.5H6.7L3.6 13.2v-1.8A3.5 3.5 0 0 1 2.4 8.3z')
+  svg.appendChild(bubble)
+  const spark = document.createElementNS(SVG_NS, 'path')
+  spark.setAttribute('d', 'M8 5.3l.66 1.5 1.5.66-1.5.66L8 9.62l-.66-1.5-1.5-.66 1.5-.66z')
+  spark.setAttribute('fill', 'currentColor')
+  spark.setAttribute('stroke', 'none')
+  svg.appendChild(spark)
+  return svg
+}
+
+/** 从 data-row-key 里取工作区 id：workspace:<id> */
+function rowWorkspaceId(row) {
+  const raw = row.getAttribute('data-row-key')
+  if (raw === null) return ''
+  const text = String(raw)
+  if (text.indexOf('workspace:') !== 0) return ''
+  return text.slice('workspace:'.length)
+}
+
+/** 找到这一行的按钮容器（rowActions）；找不到就返回 null，不硬塞 */
+function rowActionsOf(row) {
+  const buttons = Array.from(row.querySelectorAll('button')).filter((item) => item.getAttribute(BTN_ATTR) === null)
+  if (buttons.length === 0) return null
+  const parents = new Map()
+  buttons.forEach((button) => {
+    const parent = button.parentElement
+    if (parent === null) return
+    const list = parents.get(parent) || []
+    list.push(button)
+    parents.set(parent, list)
+  })
+  let best = null
+  let bestCount = 0
+  parents.forEach((list, parent) => {
+    if (list.length > bestCount) {
+      best = parent
+      bestCount = list.length
+    }
+  })
+  return best
+}
+
+/** 该行里「新建会话」按钮（aria-label 来自 locale：new session / 新建会话） */
+function newSessionButton(row) {
+  const buttons = Array.from(row.querySelectorAll('button'))
+  for (const button of buttons) {
+    if (button.getAttribute(BTN_ATTR) !== null) continue
+    const label = String(button.getAttribute('aria-label') || '') + ' ' + String(button.getAttribute('title') || '')
+    if (/new session|新建会话|新会话/i.test(label)) return button
+  }
+  return null
+}
+
+function styleButton(button) {
+  button.style.cssText = [
+    'display:inline-flex',
+    'align-items:center',
+    'justify-content:center',
+    'flex:none',
+    'width:20px',
+    'height:20px',
+    'padding:0',
+    'margin:0',
+    'border:0',
+    'border-radius:5px',
+    'background:transparent',
+    'color:inherit',
+    'opacity:0.66',
+    'cursor:pointer',
+    'line-height:1',
+    'vertical-align:middle',
+    'transition:opacity .12s ease, background .12s ease',
+  ].join(';')
+}
+
+function describeWorkspace(workspace) {
+  const counts = workspace !== null && typeof workspace === 'object' && workspace.counts !== null && typeof workspace.counts === 'object' ? workspace.counts : {}
+  const parts = []
+  if (typeof counts.sessions === 'number') parts.push(counts.sessions + ' 个会话')
+  if (typeof counts.running === 'number' && counts.running > 0) parts.push(counts.running + ' 个在跑')
+  if (typeof counts.waiting === 'number' && counts.waiting > 0) parts.push(counts.waiting + ' 个在等你')
+  if (typeof counts.error === 'number' && counts.error > 0) parts.push(counts.error + ' 个出错')
+  return '工作区助理' + (parts.length > 0 ? ' · ' + parts.join(' · ') : '')
+}
+
+function buildButton(workspace) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.setAttribute(BTN_ATTR, workspace.id)
+  button.setAttribute('aria-label', '工作区助理')
+  button.title = describeWorkspace(workspace)
+  styleButton(button)
+  button.appendChild(iconNode())
+  button.addEventListener('mouseenter', () => {
+    button.style.opacity = '1'
+    button.style.background = 'var(--dsw-alias-bg-layer-2, rgba(127,127,127,.16))'
+  })
+  button.addEventListener('mouseleave', () => {
+    button.style.opacity = '0.66'
+    button.style.background = 'transparent'
+  })
+  button.addEventListener('click', (event) => {
+    // 行本身 onClick 是展开/折叠，这里必须挡住
+    event.preventDefault()
+    event.stopPropagation()
+    openFor(workspace.id)
+  })
+  return button
+}
+
+/** 把助理按钮放进这一行：优先排在 ⊕ 之前 */
+function placeButton(row, button) {
+  const actions = rowActionsOf(row)
+  if (actions === null) return false
+  const newButton = newSessionButton(row)
+  if (newButton !== null && newButton.parentElement === actions) {
+    actions.insertBefore(button, newButton)
+    return true
+  }
+  actions.appendChild(button)
+  return true
+}
+
+function removeButton(button) {
+  if (button !== null && button.parentNode !== null) button.parentNode.removeChild(button)
+}
+
+function reconcile() {
+  const digest = scope.digest
+  if (digest === null || digest === undefined || !Array.isArray(digest.workspaces)) return
+  const rows = document.querySelectorAll(ROW_SELECTOR)
+  if (rows.length === 0) return
+
+  const byId = new Map()
+  digest.workspaces.forEach((workspace) => {
+    if (workspace !== null && typeof workspace === 'object' && typeof workspace.id === 'string') byId.set(workspace.id, workspace)
+  })
+
+  let removed = 0
+  try {
+    // 1) 先扫掉所有「不在工作区行里」的按钮：旧版本残留在列表容器里的就是它们
+    Array.from(document.querySelectorAll('[' + BTN_ATTR + ']')).forEach((button) => {
+      if (button.closest(ROW_SELECTOR) === null) {
+        removeButton(button)
+        removed += 1
+      }
+    })
+
+    // 2) 每一行只留一个属于自己的按钮，位置固定在 ⊕ 之前
+    for (const row of Array.from(rows)) {
+      const workspaceId = rowWorkspaceId(row)
+      const workspace = byId.get(workspaceId)
+      const existing = Array.from(row.querySelectorAll('[' + BTN_ATTR + ']'))
+      if (workspace === undefined) {
+        existing.forEach((button) => { removeButton(button); removed += 1 })
+        continue
+      }
+      const actions = rowActionsOf(row)
+      if (actions === null) {
+        existing.forEach((button) => { removeButton(button); removed += 1 })
+        continue
+      }
+      for (let i = 1; i < existing.length; i += 1) { removeButton(existing[i]); removed += 1 }
+      let button = existing.length > 0 && existing[0].parentNode !== null ? existing[0] : null
+      if (button === null) button = buildButton(workspace)
+      if (button.getAttribute(BTN_ATTR) !== workspaceId) button.setAttribute(BTN_ATTR, workspaceId)
+      button.title = describeWorkspace(workspace)
+      const newButton = newSessionButton(row)
+      if (newButton !== null && newButton.parentNode !== null) {
+        if (button.nextElementSibling !== newButton) newButton.parentNode.insertBefore(button, newButton)
+      } else if (button.parentNode !== actions) {
+        actions.appendChild(button)
+      }
+    }
+  } catch (error) {
+    beacon('reconcile-error', error && error.message ? error.message : error)
+    return
+  }
+  lastRemoved = removed
+  if (removed > 0 && diagnosticsPending === false) {
+    diagnosticsPending = true
+    setTimeout(() => {
+      diagnosticsPending = false
+      try {
+        runDiagnostics('after-cleanup')
+      } catch (error) {
+        void error
+      }
+    }, 1200)
+  }
+}
+
+let lastRemoved = 0
+let diagnosticsPending = false
+let reconcileTimer = null
+function scheduleReconcile() {
+  if (reconcileTimer !== null) return
+  reconcileTimer = setTimeout(() => {
+    reconcileTimer = null
+    try {
+      reconcile()
+    } catch (error) {
+      console.info('[workspace-assistant] reconcile failed', String(error && error.message ? error.message : error))
+    }
+  }, 120)
+}
+
+let digestLoading = false
+async function ensureDigest() {
+  if (scope.digest !== null && scope.digest !== undefined) return
+  if (digestLoading) return
+  digestLoading = true
+  try {
+    const payload = await getJson('/api/workspace-assistant/digest?workspace=all')
+    if (payload.ok === true) setScope({ digest: payload, build: payload.build || '' })
+  } catch (error) {
+    console.info('[workspace-assistant] digest unavailable', String(error && error.message ? error.message : error))
+  } finally {
+    digestLoading = false
+  }
+}
+
+function ensureFallback() {
+  if (document.querySelector('[data-dswa-fallback]') !== null) return
+  const button = document.createElement('button')
+  button.setAttribute('data-dswa-fallback', '1')
+  button.type = 'button'
+  button.title = '工作区助理'
+  button.setAttribute('aria-label', '工作区助理')
+  styleButton(button)
+  button.style.position = 'fixed'
+  button.style.left = '12px'
+  button.style.bottom = '12px'
+  button.style.zIndex = '2147483000'
+  button.style.width = '26px'
+  button.style.height = '26px'
+  button.style.borderRadius = '8px'
+  button.style.border = '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.24))'
+  button.style.background = 'var(--dsw-alias-bg-layer-1, rgba(127,127,127,.08))'
+  button.appendChild(iconNode())
+  button.addEventListener('click', (event) => {
+    event.preventDefault()
+    openFor('all')
+  })
+  document.body.appendChild(button)
+}
+
+function layoutService() {
+  if (ctxRef === null || ctxRef === undefined) return null
+  if (ctxRef.layout !== undefined && ctxRef.layout !== null) return ctxRef.layout
+  if (typeof ctxRef.get === 'function') {
+    try {
+      const viaGet = ctxRef.get('layout')
+      if (viaGet !== undefined && viaGet !== null) return viaGet
+    } catch (error) {
+      void error
+    }
+  }
+  return null
+}
+
+function selectPanel() {
+  const layout = layoutService()
+  if (layout === null) {
+    beacon('no-layout', 'ctx.layout is unavailable')
+    return false
+  }
+  for (const name of ['selectPanel']) {
+    if (typeof layout[name] === 'function') {
+      try {
+        layout[name](PANEL_ID)
+        return true
+      } catch (error) {
+        beacon('select-panel-error', error && error.message ? error.message : error)
+      }
+    }
+  }
+  return false
+}
+function openFor(workspaceId) {
+  setScope({ workspaceId: workspaceId, sessionId: '' })
+  const ok = selectPanel()
+  if (!ok) {
+    ensureFallback()
+    runDiagnostics('select-panel-failed')
+  }
+}
+
+function startObserving() {
+  ensureDigest().then(scheduleReconcile, scheduleReconcile)
+  setInterval(() => {
+    ensureDigest().then(scheduleReconcile, scheduleReconcile)
+  }, 5000)
+  try {
+    const observer = new MutationObserver(() => scheduleReconcile())
+    observer.observe(document.body, { childList: true, subtree: true })
+  } catch (error) {
+    void error
+  }
+}
+
+/* -------------------------------------------------------------- 槽注册 */
+
+    function registerSlots(context) {
+      const slots = typeof context.get === 'function' ? context.get('slots') : context.slots
+      if (slots === undefined || slots === null) return
+      try {
+        slots.inject('main', () => slots.register({ name: 'main', key: PANEL_ID }, AssistantPanel))
+      } catch (error) {
+        void error
+      }
+      try {
+        slots.inject('sidebar.panellist', () => slots.register({
+          name: 'sidebar.panellist',
+          id: PANEL_ID,
+          order: 15,
+          label: () => '工作区助理',
+        }, () => h('span', { style: { fontSize: '12px', lineHeight: 1 } }, '✦')))
+      } catch (error) {
+        void error
+      }
+    }
+
+    function apply(ctx) {
+      beacon('apply')
+      ctxRef = ctx
+      registerSlots(ctx)
+      /* modelDirectories 不在静态服务目录里，但运行时一定在；用延迟注入，拿不到就降级。 */
+      try {
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['modelDirectories'], function (inner) {
+            try {
+              modelDirectoryService = inner.modelDirectories !== undefined && inner.modelDirectories !== null
+                ? inner.modelDirectories
+                : (typeof inner.get === 'function' ? inner.get('modelDirectories') : null)
+            } catch (ignored) { void ignored }
+          })
+        }
+      } catch (ignored) { void ignored }
+      startObserving()
+      try {
+        runDiagnostics('boot')
+      } catch (error) {
+        void error
+      }
+    }
+
+    module.exports = { name: NAME, inject, apply }
+    return module.exports
+  },
+})
