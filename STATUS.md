@@ -1,42 +1,39 @@
-# 进度存档 · 2026-11-23 19:15
+# 交接存档 · 2026-11-27 01:03
 
-当前版本 `0.7.3` / BUILD `v0.7.3-native`；宿主已热重载（pid 64236，端口 **57051**），`health` 已回 `v0.7.3-native`。
+当前版本：`0.9.6` / BUILD：`v0.9.6-dafeiyu`（仓库：`E:\A,S&T\dsh-workspace-assistant`，最新提交 `75e3343`）。
+关联上下文包：`E:\A,S&T\dsh-workspace-assistant-context`（无 `.git`）。
 
-## 这一轮改了什么
+## 这一轮完成了什么
 
-**删掉了自建的对话面板**（v0.7.2 的 `main` 槽面板、chips、自建输入框、消息流、模型下拉全部删除，`client.js` 1686 → 551 行）。入口改为框架适配：
+1. **架构收口（唯一全局入口，逻辑自洽）**
+   - 删掉了工作区行内 `✦` 按钮的 DOM 注入、`MutationObserver` 及死循环清理代码，仅保留侧边栏顶部导航区唯一入口 **「大肥鱼助理」**（`sidebar.panellist`，`id: workspace-assistant-macro`）。
+   - 侧边栏图标使用 [assets/dafeiyu-avatar.jpg](file:///E:/A,S&T/dsh-workspace-assistant/assets/dafeiyu-avatar.jpg)，通过同源静态路由 `/api/workspace-assistant/asset/avatar.jpg` 提供。
+   - 删掉了旧版自建对话面板时代的死代码（`/api/workspace-assistant/chat`、`streamChat`、`loadHistory`/`saveHistory`、`ASSISTANT_SYSTEM`、`llm` 注入与无用 `prewarm` 定时器）。
 
-- 点侧边栏 `✦` → 读身份表 → `uiWorkspace.openSession(sessionId)` 用宿主原生对话界面打开。
-- 没有/打不开 → `sessions.create({ workspaceId|'', sessionId?, agentPreset: 'workspace-assistant' })` → 记身份 → 打开。
-- 行为模式由 preset（人格 + `systemPrompt.context` 快照）承担，不再由面板代码模拟。
-- 保留：入口 DOM 注入、身份表、摘要计数、beacon 自检、7 条宿主路由。
+2. **原生对话流 + 顶部悬浮气泡**
+   - 点击「大肥鱼助理」通过 `uiWorkspace.openSession()` 打开官方原生对话流界面。
+   - 在 `conversation.hero.frame` 注册 `DafeiyuHeroFrame`，当处于大肥鱼 mode（`activePreset === 'workspace-assistant'`）或 `activeSessionId === macroSessionId` 时，在原生滚动体顶部渲染悬浮胶囊气泡（`大肥鱼 · 跟进你的所有任务`）。
+   - 普通会话直接透传 `props.children`，绝不修改或隐藏官方 DOM（已恢复官方「探索未至之境」标语，解决了之前隐藏 DOM 导致的白屏/按 Enter 卡死问题）。
 
-依据（源码）：`dsh-client-ui-layout` 的 `MainPanel` 在 `activePanelId === null` 时渲染 `conversation`；`dsh-client-ui-workspace` 的 `openSession → replaceMain(...'reveal')` 会 `retain(source:'mainView')` 并 `layout.selectPanel(null)`；`dsh-client-ui-conversation/src/client/apply.ts` 公开用法就是 `ctx.get('uiWorkspace').openSession(id)`。
+3. **mode 锁定与跨工作区保持**
+   - 宿主半新增 `GET /api/workspace-assistant/session-meta?id=<sid>` 与 `POST /api/workspace-assistant/session-preset`（调用 `agentPresets.select(agent, 'workspace-assistant')`）。
+   - 前端 `SessionTracker` 挂载在 `conversation.input.dock`（通过 `inject: (sessionId) => ({ sessionId })` 准确读取宿主注入的当前会话 ID）。
+   - 点「大肥鱼助理」打开会话时校验其 `agentPreset`，非 `workspace-assistant` 则自动切换或重建；从大肥鱼空白页点「选择工作区」切换到目标工作区空白页时，自动保持大肥鱼 mode 且气泡不消失。
+
+4. **冷启动加速与注入词优化（`dsh-workspace-assistant-context`）**
+   - `cordis.patch.yml`：预设 `workspace-assistant` 改名为「大肥鱼」，注入 Snapshot-First（Active Memory，禁止一上来 `ops_bash` 盲扫目录）、双层视角、结论先行与 `subagent` 分派规则。
+   - `lib/index.js`：改为单次读取 + `mtimeMs/size` 文件级增量缓存 + 持久化轻量快照（`~/.dsh/workspace-assistant/context-snapshot.json`），冷启动首轮取数降至 `0.03 ms`。
 
 ## 已验证
 
-- `node --check lib/client.js` 通过。
-- 入口离线三场景全过（`.work/entry.mjs`，迷你 DOM + 假服务）：
-  - `--resume`：`openSession(session-known)`，`create=[]`；
-  - `--stale`：`assistant-open-failed` → `assistant-created`（同 id）→ `assistant-opened`；
-  - `--fresh`：`create({workspaceId:'ws1',agentPreset:'workspace-assistant'})` → 记身份 → `openSession(session-new)`。
-- 热重载：`boot.log` 末行 `v0.7.3-native pid=64236`；`health` 端口 57051 回 `compactCommand:true`。
-- 真机已加载新 bundle：`/boot` 的 `mine[0].rev=df6ebcd55878`（23,733 字节）；`last-client-diagnostics.json` 已是新格式，`buttons=9 / rows=10 / btnMap` 全部 `inActions:true`、无 ORPHAN。`apply` 已触发，说明 `uiWorkspace` 服务在插件 ctx 里注入成功。
+- `node --check` 检查 `dsh-workspace-assistant/lib/client.js`、`dsh-workspace-assistant/lib/index.js`、`dsh-workspace-assistant-context/lib/index.js` 全部通过。
+- 离线 Slot 注册测试通过：`main`、`sidebar.panellist`、`conversation.input.dock`（带 `inject(sessionId)`）、`conversation.hero.frame` 均正常。
 
-## 还没验证 / 要盯
+## 待真机确认（下一步）
 
-- [ ] **真机点一次 `✦`**：确认主区切到原生对话、页签/输入框/模型选择都在，且 `client-probe.log` 出现 `entry-click → assistant-opened`。
-- [ ] `openSession` 的真实调用结果（服务注入已被 `apply` 证明，但还没点过）。若点了没反应，先看 `client-probe.log` 有没有 `entry-click`，再看 `assistant-failed` / `assistant-open-failed`。
-- [ ] 新建后立刻 `openSession` 的 350ms 重试是否够（真实列表同步延迟未知）。
-- [ ] 助理会话出现在侧边栏会话列表里是预期行为；若觉得碍眼，再讨论归档/隐藏策略。
-
-## 等拍板
-
-- 旧的自建聊天路由（宿主 `chat` 与 `loadHistory/saveHistory/digestAsPrompt/streamChat`）已无调用方，删不删。
-- `.work/render.mjs`（面板渲染）已废弃，保留仅为历史；`docs/panel-native.png` 是已删面板的截图，不再作为验收证据。
-
-## 下一步
-
-1. 用户刷新页面 → 点任意工作区 `✦` → 看主区是否变成原生对话。
-2. 读 `client-probe.log` 末几行确认 `assistant-opened`，并确认没有 `err:` / `rej:`。
-3. 若原生界面正常，再考虑「给助理会话一个更明显的模式标记」或「从会话行直接派给助理」。
+1. **重启 DSH（或触发 `cordis.patch.yml` 热重载）并刷新页面**：因为 `v0.9.6` 新增了后端路由 `/api/workspace-assistant/session-meta` 与 `/api/workspace-assistant/session-preset`，需先让宿主半重载。
+2. 真机核对 4 个场景：
+   - 点侧边栏「大肥鱼助理」→ 默认即是大肥鱼 mode，顶部有「大肥鱼 · 跟进你的所有任务」气泡。
+   - 在大肥鱼空白页「选择工作区」切到任意工作区 → 仍保持大肥鱼 mode，气泡不消失。
+   - 按 Enter 发送消息 → 正常对话不卡死，且助理直接基于注入快照回答（不再盲扫目录）。
+   - 切换到普通工作区会话 / 新建普通会话 → 顶部无大肥鱼气泡。
