@@ -1,9 +1,9 @@
 {
   "name": "dsh-workspace-assistant",
-  "version": "0.7.4",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
-  "description": "每个工作区一个「助理」：侧边栏工作区标题行入口，点开用宿主原生对话界面打开一个带 workspace-assistant preset 的会话（人格与工作区快照由 context 包注入）。",
+  "description": "大肥鱼（全局宏观助理）：侧边栏唯一入口，原生对话流 + 顶部悬浮气泡 + 空状态立绘。",
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
@@ -13,6 +13,7 @@
   },
   "files": [
     "lib",
+    "assets",
     "cordis.patch.yml"
   ],
   "dsh": {
