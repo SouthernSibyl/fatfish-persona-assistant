@@ -1,9 +1,24 @@
 {
   "name": "dsh-workspace-assistant",
   "version": "0.9.6",
-  "private": true,
   "type": "module",
   "description": "大肥鱼（全局宏观助理）：侧边栏唯一入口，原生对话流 + 顶部悬浮气泡。",
+  "author": "SouthernSibyl",
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "workspace-assistant"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SouthernSibyl/dsh-workspace-assistant.git"
+  },
+  "homepage": "https://github.com/SouthernSibyl/dsh-workspace-assistant#readme",
+  "bugs": {
+    "url": "https://github.com/SouthernSibyl/dsh-workspace-assistant/issues"
+  },
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
@@ -16,7 +31,8 @@
     "lib/client.js",
     "assets",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {
