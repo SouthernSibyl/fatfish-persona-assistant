@@ -1,6 +1,6 @@
 {
   "name": "dsh-workspace-assistant",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "private": true,
   "type": "module",
   "description": "大肥鱼（全局宏观助理）：侧边栏唯一入口，原生对话流 + 顶部悬浮气泡 + 空状态立绘。",
