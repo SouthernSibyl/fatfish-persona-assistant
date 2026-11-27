@@ -22,12 +22,12 @@
 12. **F12 空态**：确认全仓已无建议芯片（`SUGGESTS` 只存在于历史文件 `a586e50:lib/client.js.bak-v0.6.0`）；DSH 原生空态本来就只有 fish + headline + workspace chip；我方面板空态只剩「正在呼唤大肥鱼…」一句 → 验收达成，无代码改动，仅记档。
 13. **F13 版本统一**：`package.json` 0.9.6 → **0.10.0**；宿主半 `BUILD` 改为从 `package.json` 派生（`'v' + PKG.version + '-dafeiyu-standalone'`），`/health`、`/boot`、boot.log 自动与 package.json 同号；`compatibility.dshReleases` 补 `0.2.2-rc.5`；新增 `scripts/version-check.mjs`（`npm run verify:version`）机械校验 package.json / BUILD / CLIENT_BUILD / README / STATUS 五处一致。
 
-## 待办（只剩 F14 收尾）
+## F14 收尾进度（2026-11-28 00:40）
 
-1. 删死路由：`digest` / `timeline` / `session-meta` / `session-preset` 里确认无用的那些。
-2. 清 28 个孤儿测试会话（先导出 id 清单再删，不可逆）。
-3. 推 GitHub `main`（只上 GitHub，不上 npm）。
-4. 真机验收：刷新页面拿新前端；宿主半改动要重启桌面端才生效（热重载已失效）。
+1. ✅ 删死路由：删掉 `session-meta`、`session-preset` 两个 HTTP 面（客户端已不再调用；preset 锁定逻辑保留在 `macro-session` 内部）。`digest` / `timeline` 保留（F10 在用）。
+2. ⏳ 28 个孤儿测试会话：清单已导出到 `<DSH_HOME>/workspace-assistant/orphans-1795788539771.json`（全部 `agentPreset=workspace-assistant`，不含当前助理会话 `663fe4d1`；25 个 cwd 是 profile 目录、4 个有标题），**删除不可逆，等用户确认后再动**。
+3. ⏳ 推 GitHub `main`（只上 GitHub，不上 npm）。
+4. ⏳ 真机验收：刷新页面拿新前端；宿主半改动要重启桌面端才生效（热重载已失效）。
 
 ## 怎么验（自己复核用）
 

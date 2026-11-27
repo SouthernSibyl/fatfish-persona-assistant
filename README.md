@@ -34,8 +34,6 @@ DSH 全局宏观助理插件。侧边栏顶部导航区唯一入口 **「大肥�
 ## 后端接口
 
 - `GET /api/workspace-assistant/asset/avatar.jpg`：大肥鱼头像
-- `GET /api/workspace-assistant/session-meta?id=<sid>`：读取会话 `agentPreset` 与空白状态
-- `POST /api/workspace-assistant/session-preset`：切换空白会话 `agentPreset`
 - `GET/POST /api/workspace-assistant/assistant`：读写身份表 `<DSH_HOME>/workspace-assistant/assistants.json`
 - `GET /api/workspace-assistant/digest?workspace=all`：工作区摘要
 - `GET /api/workspace-assistant/timeline?id=<sid>`：单会话时间线
