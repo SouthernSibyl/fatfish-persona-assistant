@@ -1,6 +1,6 @@
-# 交接存档 · 2026-11-28 00:30
+# 交接存档 · 2026-11-28 00:45
 
-当前版本：`0.10.0` / BUILD：`v0.10.0-dafeiyu-standalone`（仓库：`E:\A,S&T\dsh-workspace-assistant`，最新提交 `5a097f2`）。
+当前版本：`0.10.0` / BUILD：`v0.10.0-dafeiyu-standalone`（仓库：`E:\A,S&T\dsh-workspace-assistant`，最新提交 `4815ed8`，已推送 `origin/main`）。
 关联上下文包：`E:\A,S&T\dsh-workspace-assistant-context`（独立仓库，最新提交 `c67f461`）。
 两个仓都在 `main`，工作区干净。
 
@@ -26,7 +26,7 @@
 
 1. ✅ 删死路由：删掉 `session-meta`、`session-preset` 两个 HTTP 面（客户端已不再调用；preset 锁定逻辑保留在 `macro-session` 内部）。`digest` / `timeline` 保留（F10 在用）。
 2. ⏳ 28 个孤儿测试会话：清单已导出到 `<DSH_HOME>/workspace-assistant/orphans-1795788539771.json`（全部 `agentPreset=workspace-assistant`，不含当前助理会话 `663fe4d1`；25 个 cwd 是 profile 目录、4 个有标题），**删除不可逆，等用户确认后再动**。
-3. ⏳ 推 GitHub `main`（只上 GitHub，不上 npm）。
+3. ✅ 推 GitHub `main`：两个仓都已在 `main`（GitHub 默认分支已切到 `main`，旧的 `master` 已删）。本机 `gh auth setup-git` 已配好 https 凭据，后续 `git push` 直接可用。
 4. ⏳ 真机验收：刷新页面拿新前端；宿主半改动要重启桌面端才生效（热重载已失效）。
 
 ## 怎么验（自己复核用）
