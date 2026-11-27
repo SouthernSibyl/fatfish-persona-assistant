@@ -2,7 +2,7 @@
 
 DSH 全局宏观助理插件。侧边栏顶部导航区唯一入口 **「大肥鱼助理」**，点击后使用宿主**原生对话流界面**打开全局助理会话，并在对话流顶部叠加「大肥鱼 · 跟进你的所有任务」悬浮胶囊气泡。
 
-当前版本：`0.9.6`（`BUILD = v0.9.6-dafeiyu`）。
+当前版本：`0.10.0`（`BUILD = v0.10.0-dafeiyu-standalone`，由 `package.json` 版本派生，`node scripts/version-check.mjs` 校验一致性）。
 
 ## 两个包
 
@@ -18,12 +18,18 @@ DSH 全局宏观助理插件。侧边栏顶部导航区唯一入口 **「大肥�
 或手动安装：
 
 1. 在 `<DSH_HOME>/profiles/desktop/package.json` 的 `dependencies` 中加入两个 `.tgz`（或 `file:` / `link:` 路径）：
-   - `"fatfish-persona-assistant": "file:./packages/fatfish-persona-assistant-0.9.6.tgz"`
-   - `"fatfish-persona-assistant-context": "file:./packages/fatfish-persona-assistant-context-0.9.6.tgz"`
+   - `"fatfish-persona-assistant": "file:./packages/fatfish-persona-assistant-0.10.0.tgz"`
+   - `"fatfish-persona-assistant-context": "file:./packages/fatfish-persona-assistant-context-0.10.0.tgz"`
 2. 在 `dsh.profile.bundles` 数组中加入：
    - `"fatfish-persona-assistant"`
    - `"fatfish-persona-assistant-context"`
 3. 在 `<DSH_HOME>/profiles/desktop/` 下执行 `npm install`（或确保 `node_modules/` 下两个包已就位），重启 DSH。
+
+## 面板功能
+
+- 侧边栏「大肥鱼助理」→ 原生对话流 + 顶部悬浮气泡（空白页只剩这一句引导文案，无建议芯片）。
+- 顶部右侧「复盘会话」→ 展开最近 8 个**有内容**的会话芯片（跳过 `blank` / 0 轮 / 子代理）→ 点一个就把该会话最近几轮时间线作为材料发给助理（`buildReviewText`），助理再按需自己调 `session-query` 追问。
+- 时间线里的 `用户说` / `收在` 会先过 `stripInjected()`，去掉 `<system-reminder>` 之类的注入块。
 
 ## 后端接口
 

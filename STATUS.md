@@ -1,44 +1,48 @@
-# 交接存档 · 2026-11-27 01:03
+# 交接存档 · 2026-11-28 00:30
 
-当前版本：`0.9.6` / BUILD：`v0.9.6-dafeiyu`（仓库：`E:\A,S&T\dsh-workspace-assistant`，最新提交 `667ca47`）。
-关联上下文包：`E:\A,S&T\dsh-workspace-assistant-context`（独立仓库，最新提交 `06c10ab`）。
+当前版本：`0.10.0` / BUILD：`v0.10.0-dafeiyu-standalone`（仓库：`E:\A,S&T\dsh-workspace-assistant`，最新提交 `5a097f2`）。
+关联上下文包：`E:\A,S&T\dsh-workspace-assistant-context`（独立仓库，最新提交 `c67f461`）。
+两个仓都在 `main`，工作区干净。
 
-## 发布状态（2026-11-27 16:35）
+## 这一轮完成了什么（F1–F13）
 
-- GitHub：`SouthernSibyl/fatfish-persona-assistant`（master）与 `SouthernSibyl/fatfish-persona-assistant-context`（main）已创建并推送。
-- npm：包名改为 `fatfish-persona-assistant` 与 `fatfish-persona-assistant-context`，官方源未占用，`npm publish --dry-run` 双包通过。**尚未 publish**：账号仅有 passkey 2FA，跨设备验证超时，待有效 granular token。
+按 F1–F14 约束清单推进，除 F14 收尾外全部落地，每步单独 commit：
 
-## 这一轮完成了什么
+1. **F1 加载入口**：浏览器半 loader id 改成包名 `fatfish-persona-assistant`，`/boot` 的 `mine` 过滤同步改 → 不再出现 `duplicate factory registration`。
+2. **F2 客户端 inject**：补 `layout`、`workspaces`、`uiWorkspace` → 折叠态 `☰`、未分组空壳头隐藏、`guardMainViewRedirect` 都生效。
+3. **F3 身份自愈**：身份表写时同步 `.bak`；读空/损坏时从备份 →「最近一个 preset 会话」依次认领，面板不会莫名新建会话。
+4. **F4 压缩去重**：preset 只留 `wa-tool-result-pruner`，删掉 `wa-compaction-basic` / `wa-command-compact`（`/health` 的 `rootHasCompaction` 仍为 true）。
+5. **F5 快照去子代理**：注入 `sessionQuery`，按 `header.origin/parentSession` 建排除表并缓存，`text()` 只读缓存 → 快照里不再混入子代理会话。
+6. **F6 pendingCalls**：改按 object 判断，与宿主半一致 → 「工具还没回来」标签能正确出现。
+7. **F7 快照时效**：快照带生成时间与「可能已过期，用 session-query 核实」提示；order 从 120/125 改到 **126/127**，避开 `SUBAGENT_DELEGATION=120`。
+8. **F8 digest**：状态机补 `error` 分支；每个工作区按**最近活跃**挑会话，不再按 `createdAt` 饿死后排工作区。
+9. **F9 安全与原子写**：`/assistant` 补 `isSameOrigin`；`POST /macro-session` 校验 sessionId；`assistants.json` 原子写。
+10. **F10 复盘接回**（`5a097f2`）：顶部「复盘会话」→ 最近 8 个有内容会话的芯片（过滤 `subagent`、`blank`、0 轮、空 id、当前助理会话）→ 点芯片拉 `/timeline` 并自动把「第 N 轮…」材料发进助理会话；`session-query` 保留自由追问。宿主半新增 `stripInjected()`，时间线不再带 `<system-reminder>` 注入块。
+11. **F11 工具面 / delegationCwd 开关**：工具面按清单重排（加 bash/pwsh，去掉 workflow、plan-mode、插件市场、office、schedule）；派活 cwd 规则挪进 context 包 config（`delegationCwd`），出问题改一行配置即可关。
+12. **F12 空态**：确认全仓已无建议芯片（`SUGGESTS` 只存在于历史文件 `a586e50:lib/client.js.bak-v0.6.0`）；DSH 原生空态本来就只有 fish + headline + workspace chip；我方面板空态只剩「正在呼唤大肥鱼…」一句 → 验收达成，无代码改动，仅记档。
+13. **F13 版本统一**：`package.json` 0.9.6 → **0.10.0**；宿主半 `BUILD` 改为从 `package.json` 派生（`'v' + PKG.version + '-dafeiyu-standalone'`），`/health`、`/boot`、boot.log 自动与 package.json 同号；`compatibility.dshReleases` 补 `0.2.2-rc.5`；新增 `scripts/version-check.mjs`（`npm run verify:version`）机械校验 package.json / BUILD / CLIENT_BUILD / README / STATUS 五处一致。
 
-1. **架构收口（唯一全局入口，逻辑自洽）**
-   - 删掉了工作区行内 `✦` 按钮的 DOM 注入、`MutationObserver` 及死循环清理代码，仅保留侧边栏顶部导航区唯一入口 **「大肥鱼助理」**（`sidebar.panellist`，`id: workspace-assistant-macro`）。
-   - 侧边栏图标使用 [assets/dafeiyu-avatar.jpg](file:///E:/A,S&T/dsh-workspace-assistant/assets/dafeiyu-avatar.jpg)，通过同源静态路由 `/api/workspace-assistant/asset/avatar.jpg` 提供。
-   - 删掉了旧版自建对话面板时代的死代码（`/api/workspace-assistant/chat`、`streamChat`、`loadHistory`/`saveHistory`、`ASSISTANT_SYSTEM`、`llm` 注入与无用 `prewarm` 定时器）。
+## 待办（只剩 F14 收尾）
 
-2. **原生对话流 + 顶部悬浮气泡**
-   - 点击「大肥鱼助理」通过 `uiWorkspace.openSession()` 打开官方原生对话流界面。
-   - 在 `conversation.hero.frame` 注册 `DafeiyuHeroFrame`，当处于大肥鱼 mode（`activePreset === 'workspace-assistant'`）或 `activeSessionId === macroSessionId` 时，在原生滚动体顶部渲染悬浮胶囊气泡（`大肥鱼 · 跟进你的所有任务`）。
-   - 普通会话直接透传 `props.children`，绝不修改或隐藏官方 DOM（已恢复官方「探索未至之境」标语，解决了之前隐藏 DOM 导致的白屏/按 Enter 卡死问题）。
+1. 删死路由：`digest` / `timeline` / `session-meta` / `session-preset` 里确认无用的那些。
+2. 清 28 个孤儿测试会话（先导出 id 清单再删，不可逆）。
+3. 推 GitHub `main`（只上 GitHub，不上 npm）。
+4. 真机验收：刷新页面拿新前端；宿主半改动要重启桌面端才生效（热重载已失效）。
 
-3. **mode 锁定与跨工作区保持**
-   - 宿主半新增 `GET /api/workspace-assistant/session-meta?id=<sid>` 与 `POST /api/workspace-assistant/session-preset`（调用 `agentPresets.select(agent, 'workspace-assistant')`）。
-   - 前端 `SessionTracker` 挂载在 `conversation.input.dock`（通过 `inject: (sessionId) => ({ sessionId })` 准确读取宿主注入的当前会话 ID）。
-   - 点「大肥鱼助理」打开会话时校验其 `agentPreset`，非 `workspace-assistant` 则自动切换或重建；从大肥鱼空白页点「选择工作区」切换到目标工作区空白页时，自动保持大肥鱼 mode 且气泡不消失。
+## 怎么验（自己复核用）
 
-4. **冷启动加速与注入词优化（`dsh-workspace-assistant-context`）**
-   - `cordis.patch.yml`：预设 `workspace-assistant` 改名为「大肥鱼」，注入 Snapshot-First（Active Memory，禁止一上来 `ops_bash` 盲扫目录）、双层视角、结论先行与 `subagent` 分派规则。
-   - `lib/index.js`：改为单次读取 + `mtimeMs/size` 文件级增量缓存 + 持久化轻量快照（`~/.dsh/workspace-assistant/context-snapshot.json`），冷启动首轮取数降至 `0.03 ms`。
+```bash
+# 版本五处一致（0 通过 / 1 不一致）
+cd "E:/A,S&T/dsh-workspace-assistant" && node scripts/version-check.mjs
 
-## 已验证
+# 宿主半跑的是哪一版（重启桌面端后看这条）
+curl -s "http://127.0.0.1:62798/api/workspace-assistant/health"
 
-- `node --check` 检查 `dsh-workspace-assistant/lib/client.js`、`dsh-workspace-assistant/lib/index.js`、`dsh-workspace-assistant-context/lib/index.js` 全部通过。
-- 离线 Slot 注册测试通过：`main`、`sidebar.panellist`、`conversation.input.dock`（带 `inject(sessionId)`）、`conversation.hero.frame` 均正常。
+# 时间线（不该再出现 <system-reminder>）
+curl -s "http://127.0.0.1:62798/api/workspace-assistant/timeline?id=session-da5af3d5-9ff4-45fe-b176-106ec3b0b82f"
+```
 
-## 待真机确认（下一步）
+## 生效方式
 
-1. **重启 DSH（或触发 `cordis.patch.yml` 热重载）并刷新页面**：因为 `v0.9.6` 新增了后端路由 `/api/workspace-assistant/session-meta` 与 `/api/workspace-assistant/session-preset`，需先让宿主半重载。
-2. 真机核对 4 个场景：
-   - 点侧边栏「大肥鱼助理」→ 默认即是大肥鱼 mode，顶部有「大肥鱼 · 跟进你的所有任务」气泡。
-   - 在大肥鱼空白页「选择工作区」切到任意工作区 → 仍保持大肥鱼 mode，气泡不消失。
-   - 按 Enter 发送消息 → 正常对话不卡死，且助理直接基于注入快照回答（不再盲扫目录）。
-   - 切换到普通工作区会话 / 新建普通会话 → 顶部无大肥鱼气泡。
+- 浏览器半（`lib/client.js`）：`/boot` 的 `rev` 随文件内容变，**刷新页面**即可拿新 bundle；旧 rev 的 URL 会 404。
+- 宿主半（`lib/index.js`）：热重载不可靠，**重启桌面端**。
