@@ -1,7 +1,12 @@
 # 交接存档 · 2026-11-27 01:03
 
-当前版本：`0.9.6` / BUILD：`v0.9.6-dafeiyu`（仓库：`E:\A,S&T\dsh-workspace-assistant`，最新提交 `75e3343`）。
-关联上下文包：`E:\A,S&T\dsh-workspace-assistant-context`（无 `.git`）。
+当前版本：`0.9.6` / BUILD：`v0.9.6-dafeiyu`（仓库：`E:\A,S&T\dsh-workspace-assistant`，最新提交 `667ca47`）。
+关联上下文包：`E:\A,S&T\dsh-workspace-assistant-context`（独立仓库，最新提交 `06c10ab`）。
+
+## 发布状态（2026-11-27 16:35）
+
+- GitHub：`SouthernSibyl/fatfish-persona-assistant`（master）与 `SouthernSibyl/fatfish-persona-assistant-context`（main）已创建并推送。
+- npm：包名改为 `fatfish-persona-assistant` 与 `fatfish-persona-assistant-context`，官方源未占用，`npm publish --dry-run` 双包通过。**尚未 publish**：账号仅有 passkey 2FA，跨设备验证超时，待有效 granular token。
 
 ## 这一轮完成了什么
 
