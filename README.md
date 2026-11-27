@@ -1,4 +1,4 @@
-# dsh-workspace-assistant（大肥鱼助理）
+# fatfish-persona-assistant（大肥鱼助理）
 
 DSH 全局宏观助理插件。侧边栏顶部导航区唯一入口 **「大肥鱼助理」**，点击后使用宿主**原生对话流界面**打开全局助理会话，并在对话流顶部叠加「大肥鱼 · 跟进你的所有任务」悬浮胶囊气泡。
 
@@ -8,8 +8,8 @@ DSH 全局宏观助理插件。侧边栏顶部导航区唯一入口 **「大肥�
 
 | 包 | 职责 |
 |---|---|
-| `dsh-workspace-assistant` | 宿主半（静态头像 / 会话 mode 识别与切换 / 身份表 / 摘要与时间线 / 自检）+ 浏览器半（侧边栏「大肥鱼助理」入口 + 原生对话流悬浮气泡） |
-| `dsh-workspace-assistant-context` | 独立 bundle：注册 `workspace-assistant`（大肥鱼）preset，并通过 `systemPrompt.context` 注入全机工作区实时快照（单次读取 + `mtime` 增量缓存 + 持久化快照） |
+| `fatfish-persona-assistant` | 宿主半（静态头像 / 会话 mode 识别与切换 / 身份表 / 摘要与时间线 / 自检）+ 浏览器半（侧边栏「大肥鱼助理」入口 + 原生对话流悬浮气泡） |
+| `fatfish-persona-assistant-context` | 独立 bundle：注册 `workspace-assistant`（大肥鱼）preset，并通过 `systemPrompt.context` 注入全机工作区实时快照（单次读取 + `mtime` 增量缓存 + 持久化快照） |
 
 ## 离线安装（使用分发包）
 
@@ -18,11 +18,11 @@ DSH 全局宏观助理插件。侧边栏顶部导航区唯一入口 **「大肥�
 或手动安装：
 
 1. 在 `<DSH_HOME>/profiles/desktop/package.json` 的 `dependencies` 中加入两个 `.tgz`（或 `file:` / `link:` 路径）：
-   - `"dsh-workspace-assistant": "file:./packages/dsh-workspace-assistant-0.9.6.tgz"`
-   - `"dsh-workspace-assistant-context": "file:./packages/dsh-workspace-assistant-context-0.9.6.tgz"`
+   - `"fatfish-persona-assistant": "file:./packages/fatfish-persona-assistant-0.9.6.tgz"`
+   - `"fatfish-persona-assistant-context": "file:./packages/fatfish-persona-assistant-context-0.9.6.tgz"`
 2. 在 `dsh.profile.bundles` 数组中加入：
-   - `"dsh-workspace-assistant"`
-   - `"dsh-workspace-assistant-context"`
+   - `"fatfish-persona-assistant"`
+   - `"fatfish-persona-assistant-context"`
 3. 在 `<DSH_HOME>/profiles/desktop/` 下执行 `npm install`（或确保 `node_modules/` 下两个包已就位），重启 DSH。
 
 ## 后端接口
