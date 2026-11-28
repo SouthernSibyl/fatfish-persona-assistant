@@ -27,7 +27,8 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "verify:version": "node scripts/version-check.mjs"
+    "verify:version": "node scripts/version-check.mjs",
+    "verify:acceptance": "node scripts/acceptance-check.mjs"
   },
   "files": [
     "lib/index.js",

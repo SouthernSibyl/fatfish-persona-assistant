@@ -27,7 +27,9 @@
 1. ✅ 删死路由：删掉 `session-meta`、`session-preset` 两个 HTTP 面（客户端已不再调用；preset 锁定逻辑保留在 `macro-session` 内部）。`digest` / `timeline` 保留（F10 在用）。
 2. ✅ 28 个孤儿测试会话已按用户确认删除（2026-11-28 11:30）：`~/.dsh/sessions` 下 28 个会话目录 + `storages/session_projcache/sessions` 下 28 个投影缓存文件，共 0.2 MB，删后磁盘上残留 0；清单留档在 `<DSH_HOME>/workspace-assistant/orphans-1795788539771.json`（当前助理会话 `663fe4d1` 不在清单内，未受影响）。
 3. ✅ 推 GitHub `main`：两个仓都已在 `main`（GitHub 默认分支已切到 `main`，旧的 `master` 已删）。本机 `gh auth setup-git` 已配好 https 凭据，后续 `git push` 直接可用。
-4. ⏳ 真机验收（等用户重启桌面端）：刷新页面拿新前端；宿主半改动要重启桌面端才生效（热重载已失效）。
+4. ⏳ 真机验收（等用户重启桌面端）
+
+> 静态验收脚本已加：`node scripts/acceptance-check.mjs`（F1–F14 共 16 项，当前全 PASS）。：刷新页面拿新前端；宿主半改动要重启桌面端才生效（热重载已失效）。
 
 ## 怎么验（自己复核用）
 

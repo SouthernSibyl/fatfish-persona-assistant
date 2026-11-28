@@ -31,6 +31,13 @@ DSH 全局宏观助理插件。侧边栏顶部导航区唯一入口 **「大肥�
 - 顶部右侧「复盘会话」→ 展开最近 8 个**有内容**的会话芯片（跳过 `blank` / 0 轮 / 子代理）→ 点一个就把该会话最近几轮时间线作为材料发给助理（`buildReviewText`），助理再按需自己调 `session-query` 追问。
 - 时间线里的 `用户说` / `收在` 会先过 `stripInjected()`，去掉 `<system-reminder>` 之类的注入块。
 
+## 自检
+
+```bash
+node scripts/version-check.mjs      # 版本五处一致（package / BUILD / CLIENT_BUILD / README / STATUS）
+node scripts/acceptance-check.mjs  # F1–F14 约束逐条静态核对（16 项）
+```
+
 ## 后端接口
 
 - `GET /api/workspace-assistant/asset/avatar.jpg`：大肥鱼头像
