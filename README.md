@@ -2,7 +2,7 @@
 
 DSH 全局宏观助理插件。侧边栏顶部导航区唯一入口 **「大肥鱼助理」**，点击后使用宿主**原生对话流界面**打开全局助理会话，并在对话流顶部叠加「大肥鱼 · 跟进你的所有任务」悬浮胶囊气泡。
 
-当前版本：`0.10.0`（`BUILD = v0.10.0-dafeiyu-standalone`，由 `package.json` 版本派生，`node scripts/version-check.mjs` 校验一致性）。
+当前版本：`0.10.1`（`BUILD = v0.10.1-dafeiyu-standalone`，由 `package.json` 版本派生，`node scripts/version-check.mjs` 校验一致性）。
 
 ## 两个包
 
@@ -18,8 +18,8 @@ DSH 全局宏观助理插件。侧边栏顶部导航区唯一入口 **「大肥�
 或手动安装：
 
 1. 在 `<DSH_HOME>/profiles/desktop/package.json` 的 `dependencies` 中加入两个 `.tgz`（或 `file:` / `link:` 路径）：
-   - `"fatfish-persona-assistant": "file:./packages/fatfish-persona-assistant-0.10.0.tgz"`
-   - `"fatfish-persona-assistant-context": "file:./packages/fatfish-persona-assistant-context-0.10.0.tgz"`
+   - `"fatfish-persona-assistant": "file:./packages/fatfish-persona-assistant-0.10.1.tgz"`
+   - `"fatfish-persona-assistant-context": "file:./packages/fatfish-persona-assistant-context-0.10.1.tgz"`
 2. 在 `dsh.profile.bundles` 数组中加入：
    - `"fatfish-persona-assistant"`
    - `"fatfish-persona-assistant-context"`

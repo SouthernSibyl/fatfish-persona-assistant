@@ -1,8 +1,24 @@
 # 交接存档 · 2026-11-28 11:30
 
-当前版本：`0.10.0` / BUILD：`v0.10.0-dafeiyu-standalone`（仓库：`E:\A,S&T\dsh-workspace-assistant`，最新提交 `4815ed8`，已推送 `origin/main`）。
+当前版本：`0.10.1` / BUILD：`v0.10.1-dafeiyu-standalone`（仓库：`E:\A,S&T\dsh-workspace-assistant`，最新提交 `4815ed8`，已推送 `origin/main`）。
 关联上下文包：`E:\A,S&T\dsh-workspace-assistant-context`（独立仓库，最新提交 `c67f461`）。
 两个仓都在 `main`，工作区干净。
+
+## F15 身份与界面修复（2026-11-28 13:45，v0.10.1）
+
+用户报的三件事：初始界面「大肥鱼 · 跟进你的所有任务」叠字、助理自称 lead、输入框在初始界面与对话流之间反复漂移。
+
+根因（都有证据，不是猜的）：
+
+1. **自称 lead**——不是人格写错了，而是宏会话根本跑在 ptc preset 上。`client-probe.log` 里 `macro-create-fallback` 的 error 写得很清楚：`agent-preset/invalid: tool-subagent-fork ... provider "fork" does not support independent agent preset selection` → `create({agentPreset:'workspace-assistant'})` 整份 preset 判无效 → 旧代码 fallback 到 `create({cwd})`，落成默认 ptc。所以回复是「我是 lead」。
+   - 修：context 包 `cordis.patch.yml` 去掉 `tool-subagent-fork` 的 `agentPreset: standard`（fork provider 不支持独立选 preset）；客户端 `createStandaloneSession` **删掉 fallback**，创建失败就报错显示，不再静默降级成 ptc。
+   - 修：`validateMacroSession` 增加 `header.agentPreset === 'workspace-assistant'` 校验，不一致返回 `wrong-preset`；GET 判定 `needCreate` 并清空身份表，客户端自动重建 persona 正确的会话。`validateAssistantTarget` 同步收紧。
+2. **叠字**——我们自己的 44px header（头像 + 大肥鱼 · 跟进你的所有任务）与空态 welcome 覆盖层各画了一份同文案，官方空态 hero 读的也是同一份 preset 文案，三份叠在一起。
+   - 修：删掉 welcome 覆盖层；header 缩成 32px 工具条，只留折叠时的 ☰ 和右侧「复盘会话」按钮，标题/头像交还官方会话头。
+3. **输入框漂移**——`MacroConversation` 硬写 `phase:'active', hero:false`，空态却按「已有对话」排版，blank ↔ active 切换时输入框来回跳。
+   - 修：`phase` 跟 `session.blank` 走（`blank ? 'hero' : 'active'`、`hero: blank`），并用 `useMemo` 稳定 factory 元素，避免每次快照重建内容树。
+
+真机验收（等重启桌面端）：会话 `header.agentPreset` 应为 `workspace-assistant`；首条回复自称「大肥鱼」；初始界面只有一份标题；输入框贴底不掉进正文。
 
 ## 这一轮完成了什么（F1–F13）
 
